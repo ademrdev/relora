@@ -72,14 +72,29 @@ pub(crate) struct LockedSession {
     conn: std::sync::Arc<tokio::sync::Mutex<Option<PgConnection>>>,
     pool: sqlx::PgPool,
     backend_pid: i32,
+    /// `backend_start` of the locked session, text form. Together
+    /// with the pid and application-name marker this identifies the
+    /// exact backend, so Drop cleanup cannot terminate an innocent
+    /// session that recycled the pid (audit A2-M3).
+    backend_start: String,
+    /// Unique `application_name` marker set on the locked session.
+    app_marker: String,
 }
 
 impl LockedSession {
-    pub(crate) fn new(conn: PgConnection, pool: sqlx::PgPool, backend_pid: i32) -> Self {
+    pub(crate) fn new(
+        conn: PgConnection,
+        pool: sqlx::PgPool,
+        backend_pid: i32,
+        backend_start: String,
+        app_marker: String,
+    ) -> Self {
         Self {
             conn: std::sync::Arc::new(tokio::sync::Mutex::new(Some(conn))),
             pool,
             backend_pid,
+            backend_start,
+            app_marker,
         }
     }
 
@@ -106,11 +121,15 @@ pub(crate) struct LockedGuard<'a> {
 
 impl LockedGuard<'_> {
     /// The locked connection.
-    pub(crate) fn conn(&mut self) -> &mut PgConnection {
-        match self.guard.as_mut() {
-            Some(conn) => conn,
-            None => unreachable!("LockedSession used after finish"),
-        }
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InternalState`] if used after `finish`
+    /// (instead of panicking; audit low).
+    pub(crate) fn conn(&mut self) -> Result<&mut PgConnection> {
+        self.guard.as_mut().ok_or_else(|| Error::InternalState {
+            message: "locked session used after finish".to_owned(),
+        })
     }
 }
 
@@ -127,16 +146,27 @@ impl Drop for LockedSession {
             let conn = std::sync::Arc::clone(&self.conn);
             let pool = self.pool.clone();
             let backend_pid = self.backend_pid;
+            let backend_start = self.backend_start.clone();
+            let app_marker = self.app_marker.clone();
             handle.spawn(async move {
                 // Terminate the backend from another connection: an
                 // unlock/close on the locked connection itself queues
                 // behind whatever statement cancellation interrupted
-                // (e.g. pg_sleep), stranding the lock. Terminating
-                // the session makes Postgres release it promptly.
-                let _ = sqlx::query_scalar::<_, bool>("SELECT pg_terminate_backend($1)")
-                    .bind(backend_pid)
-                    .fetch_one(&pool)
-                    .await;
+                // (e.g. pg_sleep), stranding the lock. Identity is
+                // verified (pid + backend_start + application_name
+                // marker) so a recycled pid is never terminated
+                // (audit A2-M3). Residual risk: if no Tokio runtime
+                // is available in Drop (runtime shutdown), cleanup
+                // cannot spawn and the lock is released only when
+                // Postgres notices the dead client connection.
+                let _ = sqlx::query_scalar::<_, bool>(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity                      WHERE pid = $1 AND backend_start = $2::timestamptz                      AND application_name = $3",
+                )
+                .bind(backend_pid)
+                .bind(&backend_start)
+                .bind(&app_marker)
+                .fetch_optional(&pool)
+                .await;
                 let taken = conn.lock().await.take();
                 if let Some(conn) = taken {
                     let _ = conn.close().await;
@@ -216,43 +246,31 @@ pub(crate) async fn apply_one(
 ) -> Result<AppliedMigration> {
     let started = Instant::now();
     let record = if migration.up_no_transaction() {
-        match sqlx::raw_sql(sqlx::AssertSqlSafe(migration.up_sql.as_str()))
+        // Record dirty state BEFORE executing (audit A2-H1, mirroring
+        // no-transaction revert): cancellation or process crash
+        // mid-apply then leaves a blocking dirty record instead of
+        // partial DDL with no trace that a retry would double-apply.
+        // If the dirty record cannot be written, do not execute.
+        insert_record(conn, migration, 0, false)
+            .await
+            .map_err(|dirty_error| Error::DirtyRecordFailed {
+                version: migration.version,
+                name: migration.name.clone(),
+                source: Box::new(dirty_error),
+            })?;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(migration.up_sql.as_str()))
             .execute(&mut *conn)
             .await
-        {
-            Ok(_) => match insert_record(conn, migration, elapsed_ms(started), true).await {
-                Ok(record) => record,
-                Err(record_error) => {
-                    // SQL applied but unrecorded: mark dirty so later
-                    // runs stop instead of re-applying (audit M2).
-                    return Err(
-                        match insert_record(conn, migration, elapsed_ms(started), false).await {
-                            Ok(_) => record_error,
-                            Err(_) => Error::DirtyRecordFailed {
-                                version: migration.version,
-                                name: migration.name.clone(),
-                                source: Box::new(record_error),
-                            },
-                        },
-                    );
-                }
-            },
-            Err(error) => {
-                // Record dirty state; never swallow a failure to do so.
-                return Err(
-                    match insert_record(conn, migration, elapsed_ms(started), false).await {
-                        Ok(_) => {
-                            Error::database(format!("apply migration {}", migration.id()), error)
-                        }
-                        Err(dirty_error) => Error::DirtyRecordFailed {
-                            version: migration.version,
-                            name: migration.name.clone(),
-                            source: Box::new(dirty_error),
-                        },
-                    },
-                );
-            }
-        }
+            .map_err(|e| Error::database(format!("apply migration {}", migration.id()), e))?;
+        // Flip to success; on failure the dirty record remains and
+        // blocks later runs until repaired.
+        mark_success(conn, migration, elapsed_ms(started))
+            .await
+            .map_err(|record_error| Error::DirtyRecordFailed {
+                version: migration.version,
+                name: migration.name.clone(),
+                source: Box::new(record_error),
+            })?
     } else {
         let mut tx = Acquire::begin(&mut *conn)
             .await
@@ -340,6 +358,37 @@ async fn insert_record(
             .try_get("execution_ms")
             .map_err(|e| Error::database("decode applied migration", e))?,
         success,
+    })
+}
+
+/// Flips a pre-inserted dirty record to success after a
+/// no-transaction apply completes, returning the final record.
+async fn mark_success(
+    conn: &mut PgConnection,
+    migration: &Migration,
+    execution_ms: i64,
+) -> Result<AppliedMigration> {
+    let row = sqlx::query(
+        "UPDATE _relora_migrations SET success = TRUE, execution_ms = $1 \
+         WHERE version = $2 \
+         RETURNING applied_at::text AS applied_at, execution_ms",
+    )
+    .bind(execution_ms)
+    .bind(migration.version)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(|e| Error::database("record applied migration", e))?;
+    Ok(AppliedMigration {
+        version: migration.version,
+        name: migration.name.clone(),
+        checksum: migration.checksum(),
+        applied_at: row
+            .try_get("applied_at")
+            .map_err(|e| Error::database("decode applied migration", e))?,
+        execution_ms: row
+            .try_get("execution_ms")
+            .map_err(|e| Error::database("decode applied migration", e))?,
+        success: true,
     })
 }
 

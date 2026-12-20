@@ -183,13 +183,13 @@ mod tests {
                 version: 20_261_220_220_100,
                 name: "b",
                 up_sql: "",
-                down_sql: "",
+                down_sql: "SELECT 1;",
             },
             EmbeddedMigration {
                 version: 20_261_220_220_000,
                 name: "a",
                 up_sql: "",
-                down_sql: "",
+                down_sql: "SELECT 1;",
             },
         ])
         .unwrap();
@@ -199,7 +199,7 @@ mod tests {
                 version: 20_261_220_220_000,
                 name: "Bad Name",
                 up_sql: "",
-                down_sql: "",
+                down_sql: "SELECT 1;",
             }])
             .is_err()
         );

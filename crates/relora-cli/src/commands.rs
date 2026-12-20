@@ -143,13 +143,19 @@ fn new_migration(dir: &Path, name: &str) -> Result<(), String> {
         "-- Revert: {name}\n\
          -- Write reverse SQL here, or replace this file with a single\n\
          -- marker line: relora : irreversible <reason> (remove the\n\
-         -- spaces around the colon and prefix it with two dashes).\n"
+         -- spaces around the colon and prefix it with two dashes).\n\
+         -- Until then this file fails validation on purpose: an\n\
+         -- empty/comment-only down must never revert as a no-op.\n"
     );
     std::fs::write(&up_path, up).map_err(|e| format!("cannot write {}: {e}", up_path.display()))?;
     std::fs::write(&down_path, down)
         .map_err(|e| format!("cannot write {}: {e}", down_path.display()))?;
     println!("created {}", up_path.display());
     println!("created {}", down_path.display());
+    println!(
+        "warning: templates are not valid migrations yet; write the up SQL and \
+         down SQL (or the exact irreversible marker) before running"
+    );
     Ok(())
 }
 
@@ -175,6 +181,9 @@ mod tests {
             .unwrap();
         let template = std::fs::read_to_string(down_path).unwrap();
         assert_eq!(relora_migrate::irreversible_reason(&template), None);
+        // A2-H2: untouched template must fail validation, not load
+        // as a silent no-op revert.
+        assert!(relora_migrate::Migrator::from_dir(&dir).is_err());
         // User writes real down SQL (keeping template comments).
         std::fs::write(down_path, format!("{template}DROP TABLE users;\n")).unwrap();
         let migrator = relora_migrate::Migrator::from_dir(&dir).unwrap();

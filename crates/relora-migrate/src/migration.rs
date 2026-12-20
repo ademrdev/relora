@@ -145,7 +145,6 @@ pub fn irreversible_reason(down_sql: &str) -> Option<String> {
 /// they are zero/empty placeholders replaced before surfacing.
 pub fn parse_irreversible_marker(down_sql: &str) -> Result<Option<String>> {
     let mut reason: Option<String> = None;
-    let mut has_sql = false;
     for line in down_sql.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -161,14 +160,71 @@ pub fn parse_irreversible_marker(down_sql: &str) -> Result<Option<String>> {
             } else {
                 text.to_owned()
             });
-        } else if !trimmed.starts_with("--") {
-            has_sql = true;
+        } else if is_near_miss_marker(trimmed) {
+            // e.g. `--relora:irreversible` or `--\trelora:irreversible`:
+            // clearly meant as the marker, but not the exact form.
+            // Reject loudly instead of treating it as a plain comment
+            // (audit A2-H2).
+            return Err(marker_error());
         }
     }
-    if has_sql && reason.is_some() {
+    if has_executable_sql(down_sql) && reason.is_some() {
         return Err(marker_error());
     }
     Ok(reason)
+}
+
+/// Whether a comment line looks like a malformed irreversible marker:
+/// dashes, optional whitespace, then `relora:irreversible`, without
+/// being the exact `-- relora:irreversible` form.
+fn is_near_miss_marker(trimmed: &str) -> bool {
+    let Some(rest) = trimmed.strip_prefix("--") else {
+        return false;
+    };
+    rest.trim_start_matches('-')
+        .trim_start()
+        .starts_with("relora:irreversible")
+        && !trimmed.starts_with("-- relora:irreversible")
+}
+
+/// Whether SQL text contains anything executable: non-whitespace
+/// outside line (`--`) and block (`/* */`, nestable) comments.
+///
+/// This is a lexical approximation: comment markers inside string
+/// literals or dollar-quoted bodies can confuse it, which can only
+/// make validation stricter or looser for exotic down files, never
+/// execute anything.
+#[must_use]
+pub fn has_executable_sql(sql: &str) -> bool {
+    let bytes = sql.as_bytes();
+    let mut i = 0;
+    let mut block_depth = 0usize;
+    while i < bytes.len() {
+        if block_depth > 0 {
+            if bytes[i..].starts_with(b"/*") {
+                block_depth += 1;
+                i += 2;
+            } else if bytes[i..].starts_with(b"*/") {
+                block_depth -= 1;
+                i += 2;
+            } else {
+                i += 1;
+            }
+        } else if bytes[i..].starts_with(b"--") {
+            // Line comment: skip to end of line.
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if bytes[i..].starts_with(b"/*") {
+            block_depth = 1;
+            i += 2;
+        } else if bytes[i].is_ascii_whitespace() {
+            i += 1;
+        } else {
+            return true;
+        }
+    }
+    false
 }
 
 fn marker_error() -> Error {
@@ -252,12 +308,22 @@ impl Migration {
     pub fn validate(&self) -> Result<()> {
         validate_version(self.version)?;
         validate_name(&self.name)?;
-        parse_irreversible_marker(&self.down_sql).map_err(|_| {
+        let reason = parse_irreversible_marker(&self.down_sql).map_err(|_| {
             Error::InvalidIrreversibleMarker {
                 version: self.version,
                 name: self.name.clone(),
             }
         })?;
+        // An empty/comment-only down with no exact marker would
+        // revert as a silent no-op while deleting the tracking
+        // record (audit A2-H2). Reject at load/validate time; this
+        // includes the untouched `migrate new` template.
+        if reason.is_none() && !has_executable_sql(&self.down_sql) {
+            return Err(Error::EmptyDown {
+                version: self.version,
+                name: self.name.clone(),
+            });
+        }
         Ok(())
     }
 
@@ -421,12 +487,53 @@ mod tests {
         );
     }
 
+    /// A2-H2 regression: empty/comment-only/near-miss down must be
+    /// rejected, never revert as a silent no-op.
+    #[test]
+    fn empty_or_near_miss_down_rejected() {
+        let v = 20_261_220_220_000;
+        for down in [
+            "",
+            "   \n\n",
+            "-- just a comment\n",
+            "/* block\n comment */\n",
+            "-- Revert: x\n-- Write reverse SQL here\n",
+        ] {
+            assert!(
+                matches!(
+                    Migration::new(v, "a", "SELECT 1;", down),
+                    Err(Error::EmptyDown { .. })
+                ),
+                "expected EmptyDown for {down:?}"
+            );
+        }
+        for down in [
+            "--relora:irreversible drops data\n",
+            "--\trelora:irreversible drops data\n",
+            "--- relora:irreversible drops data\n",
+            "--  relora:irreversible drops data\n",
+        ] {
+            assert!(
+                matches!(
+                    Migration::new(v, "a", "SELECT 1;", down),
+                    Err(Error::InvalidIrreversibleMarker { .. })
+                ),
+                "expected InvalidIrreversibleMarker for {down:?}"
+            );
+        }
+        // Exact marker and real SQL are accepted.
+        assert!(Migration::new(v, "a", "SELECT 1;", "-- relora:irreversible drops data").is_ok());
+        assert!(Migration::new(v, "a", "SELECT 1;", "-- note\nDROP TABLE a;").is_ok());
+        assert!(!has_executable_sql("-- c\n/* x /* y */ z */\n"));
+        assert!(has_executable_sql("/* c */ SELECT 1;"));
+    }
+
     #[test]
     fn duplicate_versions_rejected_after_sort() {
         let mut migrations = vec![
-            Migration::new(20_261_220_220_100, "b", "", "").unwrap(),
-            Migration::new(20_261_220_220_000, "a", "", "").unwrap(),
-            Migration::new(20_261_220_220_100, "c", "", "").unwrap(),
+            Migration::new(20_261_220_220_100, "b", "", "SELECT 1;").unwrap(),
+            Migration::new(20_261_220_220_000, "a", "", "SELECT 1;").unwrap(),
+            Migration::new(20_261_220_220_100, "c", "", "SELECT 1;").unwrap(),
         ];
         assert!(matches!(
             sort_and_check_duplicates(&mut migrations),
