@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Audit 2/3 fixes: no-transaction apply records dirty state before
+  executing (cancellation/crash cannot leave invisible partial DDL);
+  empty/comment-only/near-miss-marker down files are rejected instead
+  of reverting as silent no-ops (untouched `migrate new` template
+  fails validation with a warning); error `Debug` sanitized like
+  Display, with safe table/column/position fields added; `migrations!`
+  validates calendar timestamps and slugs at compile time with spanned
+  errors and supports absolute paths; advisory-lock cleanup verifies
+  backend identity (pid + start time + application-name marker) before
+  terminating and guards from session detach; repair of dirty records
+  warns in the CLI.
 - Audit 1/3 fixes: scaffolded migrations are no longer born
   irreversible; advisory lock cannot leak on error/cancellation
   (detached connection, session termination on drop; `PgBouncer`

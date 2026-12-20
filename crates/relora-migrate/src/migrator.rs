@@ -307,6 +307,7 @@ impl Migrator {
                 name: migration.name.clone(),
                 old_checksum: record.checksum.clone(),
                 new_checksum,
+                was_dirty: !record.success,
             });
         }
         tx.commit()

@@ -396,6 +396,10 @@ async fn error_display_never_contains_data_values() {
         display.contains("23505"),
         "Display lacks SQLSTATE: {display}"
     );
+    // A2-M1: Debug must be sanitized too.
+    let debug = format!("{error:?}");
+    assert!(!debug.contains(sentinel), "Debug leaked value: {debug}");
+    assert!(debug.contains("23505"), "Debug lacks SQLSTATE: {debug}");
 }
 
 #[tokio::test]
@@ -512,4 +516,45 @@ async fn lock_released_after_error_and_cancellation() {
     let report = quick.revert(&pool, 5).await.unwrap();
     assert_eq!(report.requested, 5);
     assert_eq!(report.reverted.len(), 1);
+}
+
+/// A2-H1 regression: cancelling a no-transaction apply mid-flight
+/// must leave a dirty blocking record, not invisible partial DDL.
+#[tokio::test]
+async fn cancelled_no_transaction_apply_leaves_dirty_state() {
+    let Some((pool, _guard)) = test_pool().await else {
+        return;
+    };
+    let migrator = Migrator::new(vec![migration(
+        V1,
+        "slow_no_tx",
+        "-- relora:no-transaction\nCREATE TABLE slow_t (id BIGINT); SELECT pg_sleep(30);",
+        "DROP TABLE slow_t;",
+    )])
+    .unwrap();
+    let pool2 = pool.clone();
+    let handle = tokio::spawn(async move { migrator.run(&pool2).await });
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    handle.abort();
+    let _ = handle.await;
+
+    // Dirty record exists and blocks further runs.
+    let migrator = Migrator::new(vec![migration(
+        V1,
+        "slow_no_tx",
+        "-- relora:no-transaction\nCREATE TABLE slow_t (id BIGINT); SELECT pg_sleep(30);",
+        "DROP TABLE slow_t;",
+    )])
+    .unwrap()
+    .with_options(MigratorOptions {
+        lock_timeout: Duration::from_secs(10),
+        ..MigratorOptions::default()
+    });
+    let status = migrator.status(&pool).await.unwrap();
+    assert_eq!(status.applied.len(), 1, "dirty record must exist");
+    assert!(!status.applied[0].success, "record must be dirty");
+    assert!(matches!(
+        migrator.run(&pool).await,
+        Err(Error::DirtyState { .. })
+    ));
 }

@@ -176,4 +176,9 @@ pub struct RepairOutcome {
     pub old_checksum: String,
     /// Checksum after repair.
     pub new_checksum: String,
+    /// True if the record was dirty (unsuccessful) before repair.
+    /// Repair marks it applied; for a dirty no-transaction revert
+    /// the down SQL may already have executed, so the operator must
+    /// have restored the applied state first.
+    pub was_dirty: bool,
 }
