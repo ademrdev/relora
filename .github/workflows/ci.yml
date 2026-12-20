@@ -43,6 +43,13 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: Test (all features)
         run: cargo test --workspace --all-features
+      - name: Phase 2 integration tests (real Postgres)
+        # RELORA_TEST_DATABASE_URL (job env) points at the Postgres
+        # service above (database relora_test); integration tests
+        # skip silently without it, so fail loudly if it is missing.
+        run: |
+          test -n "$RELORA_TEST_DATABASE_URL"
+          cargo test -p relora -p relora-postgres -p relora-migrate -p relora-test --all-features
       - name: Test (no default features)
         run: cargo test --workspace --no-default-features
       - name: Documentation
