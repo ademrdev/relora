@@ -174,7 +174,7 @@ impl Drop for LockedSession {
                 // cannot spawn and the lock is released only when
                 // Postgres notices the dead client connection.
                 let _ = sqlx::query_scalar::<_, bool>(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity                      WHERE pid = $1 AND backend_start = $2::timestamptz                      AND application_name = $3",
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid = $1 AND backend_start = $2::timestamptz AND application_name = $3",
                 )
                 .bind(backend_pid)
                 .bind(&backend_start)

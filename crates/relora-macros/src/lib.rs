@@ -2,8 +2,9 @@
 //!
 //! - `#[derive(Model)]` generates table metadata, typed column
 //!   constants, `NewX`/`UpdateX` companion types, the `Model` trait
-//!   implementation, inherent Active Record methods, and
-//!   `find_by_<field>` methods for unique columns.
+//!   implementation, inherent Active Record methods,
+//!   `find_by_<field>` methods for unique columns, and relation
+//!   descriptors/markers/accessors.
 //! - `#[derive(TextEnum)]` maps a unit-variant enum to stored text.
 //! - `migrations!` embeds paired migration files at compile time
 //!   (Phase 1; prefer the `relora::migrations!` /
@@ -28,6 +29,8 @@ mod companion;
 mod migrations;
 mod naming;
 mod parse;
+mod relation;
+mod relation_codegen;
 mod text_enum;
 mod types;
 mod validate;
@@ -42,6 +45,19 @@ mod validate;
 /// Field attributes: `primary_key`, `generated`, `unique`,
 /// `column = "name"`, `default`, `created_at`, `updated_at`,
 /// `soft_delete`, `version`, `sensitive`, `skip`, `text_enum`.
+///
+/// Relations are declared on the struct (never as fields):
+/// `#[relora(has_many(name = "posts", target = Post,
+/// foreign_key = "author_id"))]`, likewise `has_one` and
+/// `belongs_to`. `name` defaults to the `snake_case` target name
+/// (pluralized for `has_many`); `foreign_key` is required and
+/// explicit; `local_key` defaults to the primary-key column of
+/// the table it lives on. Keys are database column names. Each
+/// declaration generates a typed descriptor constant
+/// (`User::POSTS`), a marker type (`UserPosts`), a
+/// `Model::RELATIONS` entry, a lazy accessor method
+/// (`user.posts(&db).await`), and an eager accessor trait
+/// (`UserPostsRelation`) for `include`-loaded rows.
 #[proc_macro_derive(Model, attributes(relora))]
 pub fn derive_model(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);

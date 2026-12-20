@@ -105,14 +105,14 @@ impl fmt::Display for Error {
             Self::Setup { operation, .. } => write!(f, "test database setup failed: {operation}"),
             Self::ExternalDependents { schema, dependents } => write!(
                 f,
-                "refusing to drop test schema {schema:?}: {dependents} object(s)                  outside the schema depend on objects inside it, and dropping                  would cascade outside the test schema; drop those dependents                  first, then drop the schema"
+                "refusing to drop test schema {schema:?}: {dependents} object(s) outside the schema depend on objects inside it, and dropping would cascade outside the test schema; drop those dependents first, then drop the schema"
             ),
             Self::CrossSchemaInheritance {
                 schema,
                 external_relations,
             } => write!(
                 f,
-                "refusing to truncate in test schema {schema:?}: the listed                  table(s) belong to a partition/inheritance tree with                  {external_relations} relation(s) outside the schema, and                  truncating would delete rows visible outside the test                  schema; detach or drop the cross-schema links first"
+                "refusing to truncate in test schema {schema:?}: the listed table(s) belong to a partition/inheritance tree with {external_relations} relation(s) outside the schema, and truncating would delete rows visible outside the test schema; detach or drop the cross-schema links first"
             ),
             Self::Core(err) => write!(f, "{err}"),
             Self::Migrate(err) => write!(f, "migration failed during test setup: {err}"),

@@ -185,7 +185,7 @@ impl Condition {
                 let bound: Vec<&Value> = values.iter().filter(|v| !v.is_null()).collect();
                 if params.len() + bound.len() > MAX_IN_PARAMS {
                     return Err(Error::invalid_query(format!(
-                        "in_list of {} values exceeds the {MAX_IN_PARAMS}                          bound-parameter budget; chunk the list",
+                        "in_list of {} values exceeds the {MAX_IN_PARAMS} bound-parameter budget; chunk the list",
                         bound.len()
                     )));
                 }

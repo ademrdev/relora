@@ -6,8 +6,9 @@
 use std::future::Future;
 use std::sync::Mutex;
 
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use relora::core::{ArrayElementType, ColumnType, Condition, Executor, RawRow, Sql, Value};
+use relora::jiff::Timestamp;
+use relora::jiff::civil::{Date, Time};
 use relora::{Model, TextEnum};
 use uuid::Uuid;
 
@@ -59,22 +60,22 @@ pub struct User {
     /// Field.
     pub external_id: Uuid,
     /// Field.
-    pub birth_date: Option<NaiveDate>,
+    pub birth_date: Option<Date>,
     /// Field.
-    pub wake_time: Option<NaiveTime>,
+    pub wake_time: Option<Time>,
     /// Field.
     pub score: f64,
     /// Field.
     pub active: bool,
     #[relora(created_at)]
     /// Field.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     #[relora(updated_at)]
     /// Field.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
     #[relora(soft_delete)]
     /// Field.
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<Timestamp>,
     #[relora(version)]
     /// Field.
     pub version: i64,
@@ -97,12 +98,12 @@ fn sample_user() -> User {
         avatar: Some(vec![1, 2, 3]),
         meta: serde_json::json!({"k": true}),
         external_id: Uuid::from_u128(9),
-        birth_date: NaiveDate::from_ymd_opt(1990, 1, 2),
-        wake_time: NaiveTime::from_hms_opt(6, 30, 0),
+        birth_date: Date::new(1990, 1, 2).ok(),
+        wake_time: Time::new(6, 30, 0, 0).ok(),
         score: 9.5,
         active: true,
-        created_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
-        updated_at: DateTime::from_timestamp(1_700_000_100, 0).unwrap(),
+        created_at: Timestamp::from_second(1_700_000_000).unwrap(),
+        updated_at: Timestamp::from_second(1_700_000_100).unwrap(),
         deleted_at: None,
         version: 3,
         cache: vec!["cached".to_owned()],
@@ -364,7 +365,7 @@ pub struct Account {
     pub r#type: String,
     /// Soft-delete timestamp.
     #[relora(soft_delete)]
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<Timestamp>,
 }
 
 /// Capturing stub returning no rows.

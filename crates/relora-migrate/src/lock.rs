@@ -52,7 +52,7 @@ pub(crate) async fn locked_connection(
             .execute(&mut conn)
             .await?;
         let row = sqlx::query(
-            "SELECT pid, backend_start::text AS backend_start                  FROM pg_stat_activity WHERE pid = pg_backend_pid()",
+            "SELECT pid, backend_start::text AS backend_start FROM pg_stat_activity WHERE pid = pg_backend_pid()",
         )
         .fetch_one(&mut conn)
         .await?;

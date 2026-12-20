@@ -80,6 +80,23 @@ pub(crate) fn is_valid_ident(name: &str) -> bool {
     }
 }
 
+/// Converts a `snake_case` relation name to the `PascalCase`
+/// suffix of its marker type: `edited_posts` -> `EditedPosts`
+/// (marker `UserEditedPosts` on model `User`). Empty segments
+/// (double underscores) contribute nothing, so `a__b` and `a_b`
+/// collide — validation rejects that pair.
+pub(crate) fn pascal_case(snake: &str) -> String {
+    let mut out = String::with_capacity(snake.len());
+    for segment in snake.split('_') {
+        let mut chars = segment.chars();
+        if let Some(first) = chars.next() {
+            out.extend(first.to_uppercase());
+            out.push_str(chars.as_str());
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +109,14 @@ mod tests {
         assert_eq!(snake_case("UserID"), "user_id");
         assert_eq!(snake_case("A"), "a");
         assert_eq!(snake_case("already_snake"), "already_snake");
+    }
+
+    #[test]
+    fn pascal_case_conversions() {
+        assert_eq!(pascal_case("posts"), "Posts");
+        assert_eq!(pascal_case("edited_posts"), "EditedPosts");
+        assert_eq!(pascal_case("posts2"), "Posts2");
+        assert_eq!(pascal_case("a__b"), pascal_case("a_b"));
     }
 
     #[test]

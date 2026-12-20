@@ -360,7 +360,7 @@ impl Rollback {
 fn reject_asserted(sql: Sql<'_>) -> relora_core::Result<()> {
     if sql.provenance() == SqlProvenance::Asserted {
         return Err(relora_core::Error::invalid_query(
-            "raw SQL is not allowed in rollback mode: asserted SQL could              contain COMMIT and break rollback isolation; use the builder              or Active Record APIs, or run raw SQL on the TestDb outside              the rollback",
+            "raw SQL is not allowed in rollback mode: asserted SQL could contain COMMIT and break rollback isolation; use the builder or Active Record APIs, or run raw SQL on the TestDb outside the rollback",
         ));
     }
     Ok(())

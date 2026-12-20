@@ -59,7 +59,7 @@ fn read_migration_files(abs_dir: &std::path::Path) -> Result<MigrationFiles, Str
         }
         if !valid_slug(name) {
             return Err(format!(
-                "migrations!: invalid migration name {name:?} in {file_name}:                  use lowercase letters, digits, and underscores, starting with a letter"
+                "migrations!: invalid migration name {name:?} in {file_name}: use lowercase letters, digits, and underscores, starting with a letter"
             ));
         }
         let slot = by_version

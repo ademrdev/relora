@@ -99,7 +99,7 @@ pub async fn execute(command: Command) -> Result<(), String> {
                 );
                 if outcome.was_dirty {
                     eprintln!(
-                        "warning: {}_{} was dirty and is now marked applied;                          if it was a failed no-transaction revert, its down SQL                          may already have executed — verify the schema matches                          the applied state",
+                        "warning: {}_{} was dirty and is now marked applied; if it was a failed no-transaction revert, its down SQL may already have executed — verify the schema matches the applied state",
                         outcome.version, outcome.name
                     );
                 }

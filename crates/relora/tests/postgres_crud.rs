@@ -71,7 +71,7 @@ async fn run(db: &Database) -> relora::Result<()> {
     // created_at on self is never written back.
     let mut ada_edit = ada.clone();
     ada_edit.nickname = Some("ada".to_owned());
-    ada_edit.created_at = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    ada_edit.created_at = relora::jiff::Timestamp::from_second(1_800_000_000).unwrap();
     let saved = ada_edit.save(db).await?;
     assert_eq!(saved.created_at, ada.created_at, "created_at immutable");
     assert_eq!(saved.version, ada.version + 1);

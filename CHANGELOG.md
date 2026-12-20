@@ -7,7 +7,137 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Relation declarations (Phase 3 task 3.1, metadata only):
+  `#[relora(has_many(name = "posts", target = Post,
+  foreign_key = "author_id"))]` on the struct (likewise
+  `has_one` / `belongs_to`; never relation fields). `name`
+  defaults to the `snake_case` target name (pluralized for
+  `has_many`), `foreign_key` is required and explicit, and
+  `local_key` defaults to the primary-key column of the table
+  it lives on; keys are database column names. Each
+  declaration generates a typed descriptor constant
+  (`User::POSTS: Relation<User, Post, UserPosts>`, with a
+  generated marker type) and a `Model::RELATIONS` entry
+  (`RelationMeta` / `RelationKind` in `relora-core`,
+  re-exported by the facade), and the target-side key column
+  is const-asserted against the target model's metadata.
+- Relation loading (Phase 3 task 3.2): lazy accessor methods
+  (`user.posts(&db).await` -> `Vec<Loaded<Post>>`,
+  `post.author(&db).await` -> `Option<Loaded<User>>`; null
+  foreign keys run no query) and `include` eager loading
+  (`User::query().include(User::POSTS).fetch_all(&db)` ->
+  `Vec<Loaded<User, (UserPosts,)>>`). Loading is batched —
+  one `IN` query per relation for the whole parent set, none
+  for an empty parent set or all-null keys — soft-deleted
+  targets are excluded, rows are ordered by target primary
+  key, and a to-one relation matching multiple rows is
+  `Error::MultipleRows`. The include set is recorded in the type (typed slot storage), so
+  calling an accessor that was not included is a compile
+  error; accessors come from generated traits
+  (`UserPostsRelation`) generated next to the model, imported
+  at call sites in other modules. Up to eight relations per
+  level; per-relation ordering/limits/filters, relation
+  counts, and including soft-deleted targets are deferred
+  (ordering is target primary key ascending).
+- Nested includes (Phase 3 task 3.3):
+  `include(User::POSTS.then(Post::COMMENTS))` eager-loads
+  relations of the target rows, batched per level (one `IN`
+  query per relation in the tree, never N+1 at any depth; an
+  empty intermediate level runs no deeper query). Sibling
+  nested relations chain with `.and(..)`, deeper levels nest
+  in the argument (`POSTS.then(COMMENTS.then(AUTHOR))`), and
+  the marker records the nested set in the type
+  (`UserPosts<(PostComments,)>`, so `user.posts()` yields
+  `&[Loaded<Post, (PostComments,)>]` and a non-included nested
+  accessor is a compile error). Soft-deleted rows are excluded
+  and primary-key order holds at every level, to-one
+  multiplicity is `Error::MultipleRows` at any level (checked
+  before descending), and self-relations/cycles load exactly
+  the depth the spec's type fixes. Including the same relation
+  twice at one level (plain, nested, or both) is unsupported —
+  its accessor is ambiguous (compile error) and fetching
+  returns `Error::InvalidQuery` before any query runs (parent
+  query included, even with no matching parents); merge with
+  `.and(..)`. At most eight relations per level
+  (depth unbounded by the library); per-relation
+  ordering/limits/filters, relation counts, and including
+  soft-deleted targets remain deferred.
+- Phase 3 integration/docs (task 3.4): README and facade docs
+  carry relations/`include`/nested-include and jiff examples
+  and the deferred-items list; CI's Postgres integration step
+  is named for Phase 2+3 and runs the relation/`include`
+  integration tests (`postgres_include`) against the Postgres
+  service, failing loudly if `RELORA_TEST_DATABASE_URL` is
+  missing (the tests otherwise skip silently).
+
+### Changed
+
+- Date/time types switched from chrono to
+  [jiff](https://docs.rs/jiff) before first publish (chrono is
+  unmaintained, RUSTSEC-2026-0543; the `deny.toml` ignore is
+  removed and chrono is no longer a dependency anywhere):
+  `DateTime<Utc>` becomes `jiff::Timestamp` (`TIMESTAMPTZ`,
+  including `created_at`/`updated_at`/soft-delete fields),
+  `NaiveDate` becomes `jiff::civil::Date` (`DATE`), and
+  `NaiveTime` becomes `jiff::civil::Time` (`TIME`). jiff is
+  re-exported as `relora::jiff` / `relora_core::jiff`. The
+  derive recognizes bare `Timestamp`/`Date`/`Time`, the
+  `jiff::`/`civil::` paths, and the Relora re-export paths;
+  civil `DateTime`, zoned datetimes, and the legacy naive type
+  names are derive errors pointing at the jiff replacement.
+  sqlx 0.9 has no jiff support, so `relora-postgres` carries a
+  thin conversion layer (Postgres binary formats): Postgres
+  microsecond precision floors sub-microsecond nanoseconds on
+  bind, and `infinity`/`-infinity` timestamps and dates,
+  out-of-jiff-range values, and `24:00:00` times are decode
+  errors instead of clamped/wrapped values. Keyset cursors
+  keep the same text forms, so cursors issued before the switch
+  still decode.
+
 ### Fixed
+
+- Phase 3 audit 1 fixes: the include-set traits (`Includes`,
+  `AppendInclude`, `IncludeSet`) are sealed and relation
+  descriptors/metadata are derive-only (no public
+  constructors), with typed slot storage checked at assembly
+  and descriptor metadata validated against its marker and
+  the declared relations before any query — a forged
+  descriptor/marker pairing errors instead of returning wrong
+  rows or an empty accessor. Relation key grouping
+  canonicalizes keys as Postgres compares them (int↔float
+  including float-target conversion, microsecond-floored
+  `TIMESTAMPTZ`/`TIME`, deep JSONB numeric equivalence, NaN
+  float arrays) with hash-based deduplication/grouping, and a
+  fetched row matching no parent is an error, never dropped.
+  Relation names `table`/`relations` (and fields whose column
+  constant would be `TABLE`/`RELATIONS`) are rejected, since
+  they would shadow `Model::TABLE` / `Model::RELATIONS`.
+  Duplicate includes are rejected before any query, even with
+  empty parents. Temporal encode range is pre-validated
+  (pre-4713 BC jiff values are clear encode errors) and
+  temporal decode errors preserve their sanitized detail.
+  The facade re-exports the include-set traits.
+- Phase 3 audit 2 fixes: relation key canonicalization now
+  takes both declared key types and mirrors Postgres's
+  float-against-integer comparison in `float8` — integer keys
+  no longer convert to `f32` against a `FLOAT4` target (an
+  `i32`/`i64` key of 16777217 no longer merges with 16777216,
+  which dropped or misassigned rows depending on parent
+  order), and a float parent key against an integer target
+  groups exactly as Postgres matched it. Prepared statements
+  carry a parameter-type signature comment so the same SQL
+  bound with different parameter types (i64 then i32) no
+  longer collides in sqlx's SQL-only statement cache
+  (SQLSTATE `08P01`). Documented limits: text relation keys
+  group by exact string (`BPCHAR` trailing-space and
+  nondeterministic-collation equality surface as the
+  unmatched-row error), JSONB numbers beyond
+  `serde_json::Number`'s `i64`/`u64`/`f64` round to `f64`,
+  and jiff's actual `Timestamp::MIN`/`MAX` bounds. Error
+  messages no longer contain runs of spaces from collapsed
+  line continuations.
 
 - Phase 2 audit 3 fixes: `TestDb::truncate` and `cleanup`
   refuse partition/inheritance trees crossing the test-schema

@@ -8,7 +8,10 @@
 //! overwhelmingly common import); write `serde_json::Value` to
 //! be explicit, and note a custom type literally named `Value`
 //! imported bare would be recorded as JSONB metadata — qualify
-//! it (`my::Value`) to avoid that.
+//! it (`my::Value`) to avoid that. The same applies to the bare
+//! jiff names `Timestamp`, `Date`, and `Time` (the common
+//! `use jiff::Timestamp;` / `use jiff::civil::{Date, Time};`
+//! imports); qualify a custom type sharing those names.
 
 use syn::{GenericArgument, Type};
 
@@ -105,7 +108,7 @@ pub(crate) fn vec_inner(ty: &Type) -> Option<Type> {
 }
 
 /// Last path segment name of a type (`Vec` for `Vec<u8>`,
-/// `DateTime` for `chrono::DateTime<Utc>`).
+/// `Timestamp` for `jiff::Timestamp`).
 pub(crate) fn last_segment_name(ty: &Type) -> Option<String> {
     path_segments(ty)?.pop()
 }
@@ -115,23 +118,41 @@ pub(crate) fn is_u8(ty: &Type) -> bool {
     is_exact_path(ty, &[&["u8"]]) && !has_arguments(ty)
 }
 
-/// `true` when the last segment is `DateTime` (bare, `chrono::`,
-/// or a re-export), regardless of its generic argument.
+/// `true` when the last segment is `DateTime` (bare, `civil::`,
+/// `jiff::civil::`, or a re-export), regardless of any generic
+/// argument. A civil `DateTime` has no zone or offset, so it is
+/// not an instant and cannot map to `TIMESTAMPTZ`; validation
+/// rejects it with guidance toward `jiff::Timestamp`.
 pub(crate) fn is_datetime_like(ty: &Type) -> bool {
     last_segment_name(ty).as_deref() == Some("DateTime")
 }
 
-/// `true` for `DateTime<Utc>` with an exact `DateTime` path
-/// (bare or `chrono::DateTime`) and an exact `Utc` argument
-/// (bare or `chrono::Utc`).
-pub(crate) fn is_datetime_utc(ty: &Type) -> bool {
-    if !is_exact_path(ty, &[&["DateTime"], &["chrono", "DateTime"]]) {
-        return false;
-    }
-    match type_arguments(ty).as_slice() {
-        [arg] => is_exact_path(arg, &[&["Utc"], &["chrono", "Utc"]]) && !has_arguments(arg),
-        _ => false,
-    }
+/// `true` for a zoned datetime type (`ZonedDateTime` / `Zoned`,
+/// bare or under `jiff::`): it carries a time zone Relora does
+/// not store, so validation rejects it with guidance to convert
+/// to `jiff::Timestamp` (`.timestamp()`) first.
+pub(crate) fn is_zoned_like(ty: &Type) -> bool {
+    matches!(
+        last_segment_name(ty).as_deref(),
+        Some("ZonedDateTime" | "Zoned")
+    )
+}
+
+/// `true` for `jiff::Timestamp` with an exact known path: bare
+/// `Timestamp`, `jiff::Timestamp`, or through the Relora
+/// re-exports (`relora::jiff::Timestamp`,
+/// `relora_core::jiff::Timestamp`). No generic arguments.
+pub(crate) fn is_timestamp(ty: &Type) -> bool {
+    !has_arguments(ty)
+        && is_exact_path(
+            ty,
+            &[
+                &["Timestamp"],
+                &["jiff", "Timestamp"],
+                &["relora", "jiff", "Timestamp"],
+                &["relora_core", "jiff", "Timestamp"],
+            ],
+        )
 }
 
 /// `ColumnType`/`ArrayElementType` variant name for a scalar type
@@ -143,8 +164,11 @@ pub(crate) fn is_datetime_utc(ty: &Type) -> bool {
 /// `Bytes` explicitly.
 pub(crate) fn scalar_kind(ty: &Type) -> Option<&'static str> {
     if has_arguments(ty) {
-        // Only DateTime<Utc> carries an argument among scalars.
-        return is_datetime_utc(ty).then_some("Timestamp");
+        // No scalar column type carries generic arguments.
+        return None;
+    }
+    if is_timestamp(ty) {
+        return Some("Timestamp");
     }
     let segments = path_segments(ty)?;
     let path: Vec<&str> = segments.iter().map(String::as_str).collect();
@@ -157,8 +181,14 @@ pub(crate) fn scalar_kind(ty: &Type) -> Option<&'static str> {
         ["f64"] => "F64",
         ["String"] | ["std" | "alloc", "string", "String"] => "Text",
         ["Uuid"] | ["uuid", "Uuid"] => "Uuid",
-        ["NaiveDate"] | ["chrono", "NaiveDate"] => "Date",
-        ["NaiveTime"] | ["chrono", "NaiveTime"] => "Time",
+        ["Date"]
+        | ["civil", "Date"]
+        | ["jiff", "civil", "Date"]
+        | ["relora" | "relora_core", "jiff", "civil", "Date"] => "Date",
+        ["Time"]
+        | ["civil", "Time"]
+        | ["jiff", "civil", "Time"]
+        | ["relora" | "relora_core", "jiff", "civil", "Time"] => "Time",
         ["Value"] | ["serde_json", "Value"] => "Json",
         _ => return None,
     })

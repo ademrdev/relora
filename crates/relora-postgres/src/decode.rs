@@ -9,15 +9,23 @@
 //! supported column decodes to [`Value::Null`]. Unsupported types
 //! (including `NUMERIC`, whose `Decimal` support is deferred)
 //! produce [`Error::Decode`] naming the type, never the value.
+//! Driver decode failures keep their detail only when it is
+//! one of Relora's own static, value-free temporal messages
+//! (infinity, out of range, `24:00:00`, unparseable text), so
+//! `cannot decode column at: cannot decode TIMESTAMPTZ value:
+//! Postgres TIMESTAMPTZ infinity has no jiff::Timestamp
+//! representation` stays diagnosable without ever echoing a
+//! fetched value.
 //! Timestamps must be `TIMESTAMPTZ` and JSON must be `JSONB`:
 //! naive `TIMESTAMP` (no zone to interpret it in) and plain
 //! `JSON` are decode errors explaining the required type.
 
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use relora_core::{ArrayElementType, Error, RawRow, Result, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{Column as _, Row as _, TypeInfo as _, ValueRef as _};
 use uuid::Uuid;
+
+use crate::temporal::{PgDate, PgTime, PgTimestamp};
 
 /// Decodes one row into a [`RawRow`].
 ///
@@ -112,15 +120,15 @@ fn decode_column(row: &PgRow, index: usize, name: &str, type_name: &str) -> Resu
         "\"CHAR\"" => Value::Text(char_text(get::<i8>(row, index, name, type_name)?)),
         "BYTEA" => Value::Bytes(get(row, index, name, type_name)?),
         "UUID" => Value::Uuid(get(row, index, name, type_name)?),
-        "TIMESTAMPTZ" => Value::Timestamp(get::<DateTime<Utc>>(row, index, name, type_name)?),
+        "TIMESTAMPTZ" => Value::Timestamp(get::<PgTimestamp>(row, index, name, type_name)?.into()),
         "TIMESTAMP" => {
             return Err(Error::decode(
                 name,
                 "TIMESTAMP without time zone is not supported; use TIMESTAMPTZ",
             ));
         }
-        "DATE" => Value::Date(get::<NaiveDate>(row, index, name, type_name)?),
-        "TIME" => Value::Time(get::<NaiveTime>(row, index, name, type_name)?),
+        "DATE" => Value::Date(get::<PgDate>(row, index, name, type_name)?.into()),
+        "TIME" => Value::Time(get::<PgTime>(row, index, name, type_name)?.into()),
         "JSONB" => Value::Json(get::<serde_json::Value>(row, index, name, type_name)?),
         "JSON" => {
             return Err(Error::decode(name, "JSON is not supported; use JSONB"));
@@ -150,7 +158,7 @@ fn decode_array(row: &PgRow, index: usize, name: &str, element: &str) -> Result<
                 element: ArrayElementType::$variant,
                 items: items
                     .into_iter()
-                    .map(|item| item.map_or(Value::Null, Value::$variant))
+                    .map(|item| item.map_or(Value::Null, |item| Value::$variant(item.into())))
                     .collect(),
             }
         }};
@@ -178,9 +186,9 @@ fn decode_array(row: &PgRow, index: usize, name: &str, element: &str) -> Result<
         }
         "BYTEA" => array_of!(Vec<u8>, Bytes),
         "UUID" => array_of!(Uuid, Uuid),
-        "TIMESTAMPTZ" => array_of!(DateTime<Utc>, Timestamp),
-        "DATE" => array_of!(NaiveDate, Date),
-        "TIME" => array_of!(NaiveTime, Time),
+        "TIMESTAMPTZ" => array_of!(PgTimestamp, Timestamp),
+        "DATE" => array_of!(PgDate, Date),
+        "TIME" => array_of!(PgTime, Time),
         "JSONB" => array_of!(serde_json::Value, Json),
         "JSON" => {
             return Err(Error::decode(name, "JSON[] is not supported; use JSONB[]"));
@@ -211,13 +219,48 @@ fn char_text(byte: i8) -> String {
     }
 }
 
-/// `try_get` with a sanitized decode error.
+/// `try_get` with a sanitized decode error: the detail is
+/// preserved only when it is a known static, value-free
+/// message (see [`sanitized_detail`]).
 fn get<'r, T>(row: &'r PgRow, index: usize, name: &str, type_name: &str) -> Result<T>
 where
     T: sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
 {
     row.try_get::<T, _>(index)
-        .map_err(|_| Error::decode(name, format!("cannot decode {type_name} value")))
+        .map_err(|err| match sanitized_detail(&err) {
+            Some(detail) => {
+                Error::decode(name, format!("cannot decode {type_name} value: {detail}"))
+            }
+            None => Error::decode(name, format!("cannot decode {type_name} value")),
+        })
+}
+
+/// Static, value-free decode messages Relora's temporal layer
+/// produces; the only driver detail ever preserved in an
+/// [`Error::Decode`]. Exact-match whitelist: any other driver
+/// message (which could embed a fetched value) is dropped.
+const SANITIZED_DETAILS: &[&str] = &[
+    "Postgres TIMESTAMPTZ infinity has no jiff::Timestamp representation",
+    "Postgres TIMESTAMPTZ out of range for jiff::Timestamp",
+    "cannot parse Postgres TIMESTAMPTZ text as jiff::Timestamp",
+    "Postgres DATE infinity has no jiff::civil::Date representation",
+    "Postgres DATE out of range for jiff::civil::Date",
+    "cannot parse Postgres DATE text",
+    "Postgres TIME out of range for jiff::civil::Time (24:00:00 is not supported)",
+    "Postgres TIME out of range for jiff::civil::Time",
+    "cannot parse Postgres TIME text",
+];
+
+/// The whitelisted detail of a driver decode error, if any.
+fn sanitized_detail(err: &sqlx::Error) -> Option<&'static str> {
+    let (sqlx::Error::ColumnDecode { source, .. } | sqlx::Error::Decode(source)) = err else {
+        return None;
+    };
+    let message = source.to_string();
+    SANITIZED_DETAILS
+        .iter()
+        .copied()
+        .find(|known| *known == message)
 }
 
 #[cfg(test)]
@@ -242,6 +285,22 @@ mod tests {
         }
         assert_eq!(char_text(0), "");
         assert_eq!(char_text(97), "a");
+        // Whitelisted temporal detail is preserved; anything
+        // else (potentially value-bearing) is dropped.
+        let known = sqlx::Error::ColumnDecode {
+            index: "0".to_owned(),
+            source: "Postgres TIMESTAMPTZ infinity has no jiff::Timestamp representation".into(),
+        };
+        assert_eq!(
+            sanitized_detail(&known),
+            Some("Postgres TIMESTAMPTZ infinity has no jiff::Timestamp representation")
+        );
+        let secret = sqlx::Error::ColumnDecode {
+            index: "0".to_owned(),
+            source: "invalid value: hunter2-secret".into(),
+        };
+        assert_eq!(sanitized_detail(&secret), None);
+        assert_eq!(sanitized_detail(&sqlx::Error::RowNotFound), None);
         for ok in [
             "BOOL",
             "INT8",

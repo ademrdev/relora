@@ -12,6 +12,7 @@ use std::marker::PhantomData;
 use crate::condition::{Condition, Direction, Op, Order};
 use crate::error::{Error, Result};
 use crate::meta::{ColumnMeta, TableMeta};
+use crate::relation::RelationMeta;
 use crate::value::{IntoValue, Value};
 
 /// A database model: one struct, one table, one primary key.
@@ -36,8 +37,35 @@ pub trait Model: Sized + Send + Sync {
     /// Static table metadata.
     const TABLE: TableMeta;
 
+    /// Declared relations, in declaration order. Empty for models
+    /// without relation declarations (the default, so hand-written
+    /// implementations need not provide it). The derive also
+    /// generates one typed descriptor constant per relation
+    /// (`User::POSTS`); this slice is the untyped view of the
+    /// same declarations.
+    const RELATIONS: &'static [RelationMeta] = &[];
+
+    /// Looks up a declared relation by name (`"posts"`).
+    #[must_use]
+    fn relation(name: &str) -> Option<&'static RelationMeta> {
+        Self::RELATIONS
+            .iter()
+            .find(|relation| relation.name == name)
+    }
+
     /// All column values in metadata order.
     fn values(&self) -> Vec<Value>;
+
+    /// The column value at `index` in metadata order, or `None`
+    /// when out of range. Relation loading uses this to extract
+    /// key columns without cloning every column value of every
+    /// parent/target row; the derive overrides it to convert
+    /// only the requested field. The default falls back to
+    /// [`values`](Model::values) for hand-written
+    /// implementations.
+    fn value_at(&self, index: usize) -> Option<Value> {
+        self.values().into_iter().nth(index)
+    }
 
     /// Builds a model from column values in metadata order.
     ///

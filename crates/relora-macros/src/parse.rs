@@ -9,6 +9,9 @@ use syn::punctuated::Punctuated;
 use syn::{Data, DeriveInput, Expr, Fields, Lit, Meta, Path, Token, Type};
 
 use crate::naming::{is_valid_ident, pluralize, screaming_snake_case, snake_case, strip_raw};
+use crate::relation::{
+    RelationDef, field_misuse_error, is_relation_key, parse_relation, validate_relations,
+};
 use crate::types::option_inner;
 use crate::validate::validate_fields;
 
@@ -24,6 +27,8 @@ pub(crate) struct ModelDef {
     pub krate: Path,
     /// All fields, including skipped ones.
     pub fields: Vec<FieldDef>,
+    /// Relation declarations, in declaration order.
+    pub relations: Vec<RelationDef>,
 }
 
 /// Field attribute flags as a bit set.
@@ -184,7 +189,7 @@ pub(crate) fn parse_model(input: &DeriveInput) -> syn::Result<ModelDef> {
         ));
     };
 
-    let (table_attr, krate) = parse_struct_attrs(input)?;
+    let (table_attr, krate, relations) = parse_struct_attrs(input)?;
     let table =
         table_attr.unwrap_or_else(|| pluralize(&snake_case(strip_raw(&input.ident.to_string()))));
     if !is_valid_ident(&table) {
@@ -202,6 +207,7 @@ pub(crate) fn parse_model(input: &DeriveInput) -> syn::Result<ModelDef> {
         fields.push(parse_field(field)?);
     }
     validate_fields(&fields, input)?;
+    validate_relations(&relations, &fields, &input.ident)?;
 
     Ok(ModelDef {
         ident: input.ident.clone(),
@@ -209,13 +215,19 @@ pub(crate) fn parse_model(input: &DeriveInput) -> syn::Result<ModelDef> {
         table,
         krate,
         fields,
+        relations,
     })
 }
 
-/// Parses `#[relora(table = "...", crate = "...")]` on the struct.
-fn parse_struct_attrs(input: &DeriveInput) -> syn::Result<(Option<String>, Path)> {
+/// Parses struct-level `#[relora(...)]`: `table = "..."`,
+/// `crate = "..."`, and relation declarations
+/// (`has_many(...)` / `has_one(...)` / `belongs_to(...)`).
+fn parse_struct_attrs(
+    input: &DeriveInput,
+) -> syn::Result<(Option<String>, Path, Vec<RelationDef>)> {
     let mut table: Option<String> = None;
     let mut krate: Option<Path> = None;
+    let mut relations: Vec<RelationDef> = Vec::new();
     for attr in &input.attrs {
         if !attr.path().is_ident("relora") {
             continue;
@@ -237,10 +249,26 @@ fn parse_struct_attrs(input: &DeriveInput) -> syn::Result<(Option<String>, Path)
                         syn::Error::new_spanned(nv, format!("invalid relora crate path {text:?}"))
                     })?);
                 }
+                Meta::List(list)
+                    if list
+                        .path
+                        .get_ident()
+                        .is_some_and(|ident| is_relation_key(&ident.to_string())) =>
+                {
+                    relations.push(parse_relation(&meta, &input.ident)?);
+                }
+                other if is_relation_key(&path_name(other.path())) => {
+                    // Bare `has_many`, `has_many = Post`, or a
+                    // stray foreign_key/target key: point at the
+                    // declaration shape.
+                    return Err(crate::relation::declaration_shape_error(other));
+                }
                 other => {
                     return Err(syn::Error::new_spanned(
                         other,
-                        "unknown relora attribute; expected table = \"...\" or crate = \"...\"",
+                        "unknown relora attribute; expected table = \"...\", \
+                         crate = \"...\", or a relation declaration \
+                         has_many(...) / has_one(...) / belongs_to(...)",
                     ));
                 }
             }
@@ -250,7 +278,7 @@ fn parse_struct_attrs(input: &DeriveInput) -> syn::Result<(Option<String>, Path)
         Some(path) => path,
         None => syn::parse_str("::relora").map_err(|e| syn::Error::new(Span::call_site(), e))?,
     };
-    Ok((table, krate))
+    Ok((table, krate, relations))
 }
 
 /// Parses one field and its `#[relora(...)]` attributes.
@@ -286,6 +314,9 @@ fn parse_field(field: &syn::Field) -> syn::Result<FieldDef> {
                         ));
                     }
                     let flag_name = path_name(path);
+                    if is_relation_key(&flag_name) {
+                        return Err(field_misuse_error(&meta));
+                    }
                     // `enum` and `text_enum` are the same flag.
                     let canonical = if flag_name == "enum" {
                         "text_enum".to_owned()
@@ -331,12 +362,15 @@ fn parse_field(field: &syn::Field) -> syn::Result<FieldDef> {
                     def.column_explicit = true;
                     def.column = string_value(nv)?;
                 }
+                other if is_relation_key(&path_name(other.path())) => {
+                    return Err(field_misuse_error(other));
+                }
                 other => {
                     return Err(syn::Error::new_spanned(
                         other,
                         "unknown relora field attribute; expected one of primary_key, \
                          generated, unique, column = \"...\", default, created_at, \
-                         updated_at, soft_delete, version, sensitive, skip, enum",
+                         updated_at, soft_delete, version, sensitive, skip, text_enum",
                     ));
                 }
             }
@@ -411,7 +445,7 @@ mod tests {
                 #[relora(default)]
                 pub age: i32,
                 #[relora(created_at)]
-                pub created_at: DateTime<Utc>,
+                pub created_at: Timestamp,
                 #[relora(skip)]
                 pub cache: Vec<String>,
             }
@@ -509,22 +543,45 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unsupported_field_types() {
-        // DateTime<Local> (and in Option/Vec) is rejected: only
-        // DateTime<Utc> maps to TIMESTAMPTZ.
+    fn rejects_non_timestamp_temporal_types() {
+        // Civil/zoned datetimes (and in Option/Vec) are
+        // rejected: only jiff::Timestamp maps to TIMESTAMPTZ.
         for src in [
-            "struct A { #[relora(primary_key)] id: i64, at: DateTime<Local> }",
-            "struct A { #[relora(primary_key)] id: i64, at: Option<chrono::DateTime<chrono::Local>> }",
-            "struct A { #[relora(primary_key)] id: i64, at: Vec<DateTime<FixedOffset>> }",
-            "struct A { #[relora(primary_key)] id: i64, #[relora(created_at)] at: DateTime<Local> }",
-            "struct A { #[relora(primary_key)] id: i64, #[relora(soft_delete)] at: Option<DateTime<Local>> }",
+            "struct A { #[relora(primary_key)] id: i64, at: DateTime }",
+            "struct A { #[relora(primary_key)] id: i64, at: Option<jiff::civil::DateTime> }",
+            "struct A { #[relora(primary_key)] id: i64, at: Vec<civil::DateTime> }",
+            "struct A { #[relora(primary_key)] id: i64, at: jiff::ZonedDateTime }",
+            "struct A { #[relora(primary_key)] id: i64, at: Option<Vec<ZonedDateTime>> }",
+            "struct A { #[relora(primary_key)] id: i64, #[relora(created_at)] at: DateTime }",
+            "struct A { #[relora(primary_key)] id: i64, #[relora(soft_delete)] at: Option<DateTime> }",
         ] {
             assert!(
-                err_message(src).contains("DateTime<Utc>"),
+                err_message(src).contains("jiff::Timestamp"),
                 "{src}: {}",
                 err_message(src)
             );
         }
+        // Legacy naive names point at their jiff replacements.
+        for (src, needle) in [
+            (
+                "struct A { #[relora(primary_key)] id: i64, x: NaiveDate }",
+                "jiff::civil::Date",
+            ),
+            (
+                "struct A { #[relora(primary_key)] id: i64, x: Vec<NaiveTime> }",
+                "jiff::civil::Time",
+            ),
+        ] {
+            assert!(
+                err_message(src).contains(needle),
+                "{src}: {}",
+                err_message(src)
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unsupported_field_types() {
         // Nested Option.
         assert!(
             err_message("struct A { #[relora(primary_key)] id: i64, x: Option<Option<i64>> }")
@@ -559,7 +616,7 @@ mod tests {
             ),
             (
                 "struct A { #[relora(primary_key)] id: i64, x: NaiveDateTime }",
-                "NaiveDateTime",
+                "naive datetimes are not supported",
             ),
             (
                 "struct A { #[relora(primary_key)] id: i64, x: Vec<u32> }",
@@ -663,7 +720,7 @@ mod tests {
         assert!(
             err_message(
                 "struct A { #[relora(primary_key)] id: i64, \
-                 #[relora(unique, created_at)] created_at: DateTime<Utc> }"
+                 #[relora(unique, created_at)] created_at: Timestamp }"
             )
             .contains("unique cannot be combined with managed")
         );
@@ -678,14 +735,14 @@ mod tests {
         assert!(
             err_message(
                 "struct A { #[relora(primary_key)] id: i64, \
-                 #[relora(created_at)] created_at: Option<DateTime<Utc>> }"
+                 #[relora(created_at)] created_at: Option<Timestamp> }"
             )
             .contains("not Option")
         );
         assert!(
             err_message(
                 "struct A { #[relora(primary_key)] id: i64, \
-                 #[relora(updated_at)] updated_at: Option<DateTime<Utc>> }"
+                 #[relora(updated_at)] updated_at: Option<Timestamp> }"
             )
             .contains("not Option")
         );
@@ -696,7 +753,6 @@ mod tests {
         for src in [
             "struct A { #[relora(primary_key)] id: i64, x: std::time::Duration }",
             "struct A { #[relora(primary_key)] id: i64, x: std::collections::HashMap<String, i64> }",
-            "struct A { #[relora(primary_key)] id: i64, x: chrono::NaiveDateTime }",
             "struct A { #[relora(primary_key)] id: i64, x: Vec<std::boxed::Box<i64>> }",
         ] {
             assert!(
@@ -707,9 +763,9 @@ mod tests {
         }
         // generated cannot combine with managed lifecycle attrs.
         for src in [
-            "struct A { #[relora(primary_key)] id: i64, #[relora(generated, created_at)] at: DateTime<Utc> }",
-            "struct A { #[relora(primary_key)] id: i64, #[relora(generated, updated_at)] at: DateTime<Utc> }",
-            "struct A { #[relora(primary_key)] id: i64, #[relora(generated, soft_delete)] at: Option<DateTime<Utc>> }",
+            "struct A { #[relora(primary_key)] id: i64, #[relora(generated, created_at)] at: Timestamp }",
+            "struct A { #[relora(primary_key)] id: i64, #[relora(generated, updated_at)] at: Timestamp }",
+            "struct A { #[relora(primary_key)] id: i64, #[relora(generated, soft_delete)] at: Option<Timestamp> }",
             "struct A { #[relora(primary_key)] id: i64, #[relora(generated, version)] v: i64 }",
         ] {
             assert!(

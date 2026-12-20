@@ -4,6 +4,8 @@
 //! live in doctests on the crate root.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use relora_core::jiff::Timestamp;
+use relora_core::jiff::civil::{Date, Time};
 use relora_core::{
     ArrayElementType, AssertSqlSafe, ConstraintKind, Error, Executor, FromValue, IntoValue, Value,
 };
@@ -435,6 +437,168 @@ async fn typed_array_checks_inner(db: &Database, arrays: &str) -> relora_core::R
         .await?;
     assert_eq!(rows[0].get("ts"), Some(&Value::Null));
     assert_eq!(rows[0].get("doc"), Some(&Value::Null));
+    temporal_checks(db).await
+}
+
+/// jiff temporal types round-trip through TIMESTAMPTZ/DATE/TIME
+/// (scalar and array), at Postgres microsecond precision.
+async fn temporal_checks(db: &Database) -> relora_core::Result<()> {
+    let ts = Timestamp::new(1_700_000_000, 123_456_000).unwrap();
+    let before_epoch = Timestamp::new(-1, -500_000_000).unwrap();
+    let date = Date::new(2024, 2, 29).unwrap();
+    let time = Time::new(23, 59, 59, 999_999_000).unwrap();
+    let rows = db
+        .raw_fetch_rows(
+            AssertSqlSafe("SELECT $1 AS ts, $2 AS d, $3 AS t, $4 AS tss, $5 AS ds, $6 AS ts2"),
+            vec![
+                Value::Timestamp(ts),
+                Value::Date(date),
+                Value::Time(time),
+                Value::array(
+                    ArrayElementType::Timestamp,
+                    vec![Value::Timestamp(ts), Value::Null],
+                )
+                .unwrap(),
+                Value::array(ArrayElementType::Date, vec![Value::Date(date), Value::Null]).unwrap(),
+                Value::Timestamp(before_epoch),
+            ],
+        )
+        .await?;
+    assert_eq!(rows[0].get("ts"), Some(&Value::Timestamp(ts)));
+    assert_eq!(rows[0].get("ts2"), Some(&Value::Timestamp(before_epoch)));
+    assert_eq!(rows[0].get("d"), Some(&Value::Date(date)));
+    assert_eq!(rows[0].get("t"), Some(&Value::Time(time)));
+    assert_eq!(
+        rows[0].get("tss"),
+        Some(
+            &Value::array(
+                ArrayElementType::Timestamp,
+                vec![Value::Timestamp(ts), Value::Null]
+            )
+            .unwrap()
+        )
+    );
+    assert_eq!(
+        rows[0].get("ds"),
+        Some(&Value::array(ArrayElementType::Date, vec![Value::Date(date), Value::Null]).unwrap())
+    );
+
+    // Sub-microsecond nanoseconds floor on bind (Postgres
+    // precision), including before the Unix epoch.
+    let rows = db
+        .raw_fetch_rows(
+            AssertSqlSafe("SELECT $1 AS ts, $2 AS t"),
+            vec![
+                Value::Timestamp(Timestamp::new(-1, -500_000_001).unwrap()),
+                Value::Time(Time::new(6, 30, 0, 123_456_789).unwrap()),
+            ],
+        )
+        .await?;
+    assert_eq!(
+        rows[0].get("ts"),
+        Some(&Value::Timestamp(Timestamp::new(-1, -500_001_000).unwrap()))
+    );
+    assert_eq!(
+        rows[0].get("t"),
+        Some(&Value::Time(Time::new(6, 30, 0, 123_456_000).unwrap()))
+    );
+
+    // Empty and all-NULL temporal arrays keep their type.
+    let rows = db
+        .raw_fetch_rows(
+            AssertSqlSafe("SELECT $1 AS empty, $2 AS nulls"),
+            vec![
+                Value::array(ArrayElementType::Timestamp, vec![]).unwrap(),
+                Value::array(ArrayElementType::Time, vec![Value::Null, Value::Null]).unwrap(),
+            ],
+        )
+        .await?;
+    assert_eq!(
+        rows[0].get("empty"),
+        Some(&Value::array(ArrayElementType::Timestamp, vec![]).unwrap())
+    );
+    assert_eq!(
+        rows[0].get("nulls"),
+        Some(&Value::array(ArrayElementType::Time, vec![Value::Null, Value::Null]).unwrap())
+    );
+
+    temporal_literal_and_error_checks(db).await
+}
+
+/// Offset/BC literal decoding and infinity/`24:00:00` decode
+/// errors for temporal types.
+async fn temporal_literal_and_error_checks(db: &Database) -> relora_core::Result<()> {
+    // An offset literal decodes to the instant it denotes,
+    // whatever the session time zone; BC dates decode to
+    // astronomical years.
+    let rows = db
+        .raw_fetch_rows(
+            AssertSqlSafe(
+                "SELECT TIMESTAMPTZ '2026-12-21 10:00:00+07' AS ts, \
+                 DATE '4713-01-01 BC' AS d, TIME '06:30:00.123456' AS t",
+            ),
+            vec![],
+        )
+        .await?;
+    assert_eq!(
+        rows[0].get("ts"),
+        Some(&Value::Timestamp("2026-12-21T03:00:00Z".parse().unwrap()))
+    );
+    assert_eq!(
+        rows[0].get("d"),
+        Some(&Value::Date(Date::new(-4712, 1, 1).unwrap()))
+    );
+    assert_eq!(
+        rows[0].get("t"),
+        Some(&Value::Time(Time::new(6, 30, 0, 123_456_000).unwrap()))
+    );
+
+    // Infinity and 24:00:00 have no jiff representation: decode
+    // errors, never clamped/wrapped values, with the sanitized
+    // detail preserved in the message.
+    for (sql, detail) in [
+        (
+            "SELECT 'infinity'::TIMESTAMPTZ AS v",
+            "TIMESTAMPTZ infinity has no jiff::Timestamp representation",
+        ),
+        (
+            "SELECT '-infinity'::TIMESTAMPTZ AS v",
+            "TIMESTAMPTZ infinity has no jiff::Timestamp representation",
+        ),
+        (
+            "SELECT 'infinity'::DATE AS v",
+            "DATE infinity has no jiff::civil::Date representation",
+        ),
+        (
+            "SELECT ARRAY['infinity'::TIMESTAMPTZ] AS v",
+            "TIMESTAMPTZ infinity has no jiff::Timestamp representation",
+        ),
+        (
+            "SELECT TIME '24:00:00' AS v",
+            "TIME out of range for jiff::civil::Time (24:00:00 is not supported)",
+        ),
+    ] {
+        let err = db
+            .raw_fetch_rows(AssertSqlSafe(sql), vec![])
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Decode { .. }), "{sql}: {err:?}");
+        assert!(err.to_string().contains(detail), "{sql}: {err}");
+    }
+
+    // Encode range: jiff values earlier than Postgres's
+    // 4713 BC bound are clear encode errors before sending.
+    for value in [
+        Value::Timestamp(Timestamp::MIN),
+        Value::Date(Date::new(-9999, 1, 1).unwrap()),
+    ] {
+        let err = db
+            .raw_fetch_rows(AssertSqlSafe("SELECT $1 AS v"), vec![value])
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Encode { .. }), "{err:?}");
+        assert!(err.to_string().contains("4713 BC"), "{err}");
+    }
     Ok(())
 }
 
@@ -538,4 +702,60 @@ async fn char_family_checks(db: &Database) -> relora_core::Result<()> {
     );
     assert_eq!(rows[0].get("null_c"), Some(&Value::Null));
     Ok(())
+}
+
+/// Statement-cache collision regression: the same SQL text
+/// executed on one connection with different parameter types
+/// (i64 then i32, and the reverse on a fresh connection) must
+/// not reuse a statement prepared for the other type — that
+/// failed with SQLSTATE 08P01 and poisoned the transaction.
+/// Parameter types are part of the statement-cache key.
+#[tokio::test]
+async fn same_sql_different_param_types_do_not_collide() {
+    let Ok(url) = std::env::var("RELORA_TEST_DATABASE_URL") else {
+        eprintln!("RELORA_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    for order in [
+        [Value::I64(41), Value::I32(42)],
+        [Value::I32(42), Value::I64(41)],
+    ] {
+        // A fresh single-connection pool per order, so the
+        // second order cannot reuse statements the first
+        // order prepared.
+        let db = Database::connect_with(
+            &url,
+            DatabaseOptions {
+                max_connections: 1,
+                ..DatabaseOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+        let tx = db.begin().await.unwrap();
+        for value in &order {
+            let rows = tx
+                .raw_fetch_rows(AssertSqlSafe("SELECT $1 AS v"), vec![value.clone()])
+                .await
+                .unwrap();
+            assert_eq!(rows[0].get("v"), Some(value));
+        }
+        // Other type pairs over the same SQL text, plus a
+        // trailing-semicolon statement.
+        for value in [
+            Value::I16(7),
+            Value::F32(1.5),
+            Value::F64(2.5),
+            Value::Bool(true),
+            Value::Text("x".to_owned()),
+        ] {
+            let rows = tx
+                .raw_fetch_rows(AssertSqlSafe("SELECT $1 AS v;"), vec![value.clone()])
+                .await
+                .unwrap();
+            assert_eq!(rows[0].get("v"), Some(&value));
+        }
+        tx.rollback().await.unwrap();
+        db.close().await;
+    }
 }

@@ -39,6 +39,7 @@ pub(crate) fn expand_model(model: &ModelDef) -> syn::Result<TokenStream> {
     let model_impl = model_impl(model, &columns, pk);
     let finders = finders(model, &columns);
     let active = crate::active::active_methods(model, pk);
+    let relations = crate::relation_codegen::relation_items(model, pk);
 
     Ok(quote! {
         #consts
@@ -47,6 +48,7 @@ pub(crate) fn expand_model(model: &ModelDef) -> syn::Result<TokenStream> {
         #model_impl
         #finders
         #active
+        #relations
     })
 }
 
@@ -213,6 +215,32 @@ fn column_type_expr(model: &ModelDef, field: &FieldDef) -> TokenStream {
     }
 }
 
+/// Match arms for `Model::value_at`: convert only the
+/// requested column, so relation loading extracts keys without
+/// cloning every column value of every row.
+fn value_at_arms(model: &ModelDef, columns: &[&FieldDef]) -> Vec<TokenStream> {
+    columns
+        .iter()
+        .enumerate()
+        .map(|(index, field)| {
+            let name = &field.ident;
+            let converted = to_value_expr(model, field, &quote! { &self.#name });
+            quote! { #index => ::core::option::Option::Some(#converted), }
+        })
+        .collect()
+}
+
+/// `values()` conversion expressions, one per column.
+fn value_exprs(model: &ModelDef, columns: &[&FieldDef]) -> Vec<TokenStream> {
+    columns
+        .iter()
+        .map(|field| {
+            let name = &field.ident;
+            to_value_expr(model, field, &quote! { &self.#name })
+        })
+        .collect()
+}
+
 /// The `Model` trait implementation.
 fn model_impl(model: &ModelDef, columns: &[&FieldDef], pk: &FieldDef) -> TokenStream {
     let krate = &model.krate;
@@ -238,13 +266,7 @@ fn model_impl(model: &ModelDef, columns: &[&FieldDef], pk: &FieldDef) -> TokenSt
         })
         .collect::<Vec<_>>();
 
-    let values = columns
-        .iter()
-        .map(|field| {
-            let name = &field.ident;
-            to_value_expr(model, field, &quote! { &self.#name })
-        })
-        .collect::<Vec<_>>();
+    let values = value_exprs(model, columns);
 
     let from_fields = model
         .fields
@@ -271,6 +293,9 @@ fn model_impl(model: &ModelDef, columns: &[&FieldDef], pk: &FieldDef) -> TokenSt
     let pk_name = &pk.ident;
     let pk_value = to_value_expr(model, pk, &quote! { &self.#pk_name });
 
+    let value_at_arms = value_at_arms(model, columns);
+
+    let relations_const = crate::relation_codegen::relations_const(model);
     let new_pushes = new_pushes(model, columns);
     let update_pushes = update_pushes(model, columns);
 
@@ -285,8 +310,17 @@ fn model_impl(model: &ModelDef, columns: &[&FieldDef], pk: &FieldDef) -> TokenSt
                 columns: &[#(#metas),*],
             };
 
+            #relations_const
+
             fn values(&self) -> ::std::vec::Vec<#krate::core::Value> {
                 ::std::vec![#(#values),*]
+            }
+
+            fn value_at(&self, index: usize) -> ::core::option::Option<#krate::core::Value> {
+                match index {
+                    #(#value_at_arms)*
+                    _ => ::core::option::Option::None,
+                }
             }
 
             fn from_values(
@@ -589,7 +623,11 @@ mod tests {
                 pub custom_text: foo::String,
                 pub custom_json: foo::Value,
                 pub custom_uuid: foo::Uuid,
-                pub when: chrono::DateTime<chrono::Utc>,
+                pub when: jiff::Timestamp,
+                pub bare_when: Timestamp,
+                pub day: jiff::civil::Date,
+                pub clock: civil::Time,
+                pub via_facade: relora::jiff::Timestamp,
                 pub tags: Vec<foo::String>,
             }
             ",
@@ -600,10 +638,14 @@ mod tests {
             out.contains("ColumnType :: Array (:: relora :: core :: ArrayElementType :: Bytes)"),
             "{out}"
         );
-        // serde_json::Value and bare Value record Json;
-        // chrono::DateTime<chrono::Utc> records Timestamp.
+        // serde_json::Value and bare Value record Json; the
+        // jiff Timestamp paths (qualified, bare, and through the
+        // facade re-export) record Timestamp, and civil
+        // Date/Time record Date/Time.
         assert_eq!(out.matches("ColumnType :: Json").count(), 2, "{out}");
-        assert!(out.contains("ColumnType :: Timestamp"), "{out}");
+        assert_eq!(out.matches("ColumnType :: Timestamp").count(), 3, "{out}");
+        assert!(out.contains("ColumnType :: Date"), "{out}");
+        assert!(out.contains("ColumnType :: Time"), "{out}");
         // foo::String / foo::Value / foo::Uuid / Vec<foo::String>
         // are custom types: Unknown, never Text/Json/Uuid.
         assert_eq!(out.matches("ColumnType :: Unknown").count(), 4, "{out}");

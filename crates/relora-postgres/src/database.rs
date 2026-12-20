@@ -103,7 +103,7 @@ impl DatabaseOptions {
 fn statement_timeout_ms(timeout: Duration) -> Result<u32> {
     if timeout.is_zero() {
         return Err(Error::invalid_config(
-            "statement_timeout must be positive (at least 1ms after rounding up);              use None for no timeout",
+            "statement_timeout must be positive (at least 1ms after rounding up); use None for no timeout",
         ));
     }
     let ceil_ms = timeout.as_millis() + u128::from(!timeout.as_nanos().is_multiple_of(1_000_000));

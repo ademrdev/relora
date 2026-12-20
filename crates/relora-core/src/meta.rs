@@ -274,10 +274,19 @@ pub struct TableMeta {
 
 impl TableMeta {
     /// The primary-key column, if the metadata declares one.
-    /// Derived models always have exactly one.
+    /// Derived models always have exactly one. Const so generated
+    /// relation metadata can resolve a default `local_key`
+    /// against the target model at compile time.
     #[must_use]
-    pub fn primary_key(&self) -> Option<&'static ColumnMeta> {
-        self.columns.iter().find(|c| c.primary_key())
+    pub const fn primary_key(&self) -> Option<&'static ColumnMeta> {
+        let mut index = 0;
+        while index < self.columns.len() {
+            if self.columns[index].primary_key() {
+                return Some(&self.columns[index]);
+            }
+            index += 1;
+        }
+        None
     }
 
     /// Looks up a column by database name.

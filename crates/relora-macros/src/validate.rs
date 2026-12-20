@@ -5,7 +5,8 @@ use syn::{DeriveInput, Type};
 
 use crate::parse::FieldDef;
 use crate::types::{
-    is_datetime_like, is_datetime_utc, is_u8, option_inner, path_segments, scalar_kind, vec_inner,
+    is_datetime_like, is_timestamp, is_u8, is_zoned_like, option_inner, path_segments, scalar_kind,
+    vec_inner,
 };
 
 /// Cross-field validation: exactly one primary key, no duplicate
@@ -38,6 +39,14 @@ pub(crate) fn validate_fields(fields: &[FieldDef], input: &DeriveInput) -> syn::
             ));
         }
         let const_name = screaming_snake_case(&field.ident.to_string());
+        if const_name == "TABLE" || const_name == "RELATIONS" {
+            return Err(syn::Error::new_spanned(
+                &field.ident,
+                format!(
+                    "column constant {const_name} would shadow Model::{const_name}; rename the field (the column name can stay with #[relora(column = \"...\")])"
+                ),
+            ));
+        }
         if columns[..i]
             .iter()
             .any(|seen| screaming_snake_case(&seen.ident.to_string()) == const_name)
@@ -142,24 +151,24 @@ fn validate_field(field: &FieldDef) -> syn::Result<()> {
     {
         return Err(err("version field must be i16, i32, or i64 (not Option)"));
     }
-    if field.soft_delete() && !field.nullable_inner.as_ref().is_some_and(is_datetime_utc) {
-        return Err(err("soft_delete field must be Option<DateTime<Utc>>"));
+    if field.soft_delete() && !field.nullable_inner.as_ref().is_some_and(is_timestamp) {
+        return Err(err("soft_delete field must be Option<jiff::Timestamp>"));
     }
     if field.created_at() || field.updated_at() {
         if field.nullable_inner.is_some() {
             return Err(err(
-                "created_at/updated_at field must be DateTime<Utc>, not Option<DateTime<Utc>>",
+                "created_at/updated_at field must be jiff::Timestamp, not Option<jiff::Timestamp>",
             ));
         }
-        if !is_datetime_utc(&field.ty) {
-            return Err(err("created_at/updated_at field must be DateTime<Utc>"));
+        if !is_timestamp(&field.ty) {
+            return Err(err("created_at/updated_at field must be jiff::Timestamp"));
         }
     }
     validate_field_type(field)
 }
 
 /// Supported field types, for error messages.
-const SUPPORTED: &str = "supported types are bool, i16, i32, i64, f32, f64, String,      Vec<u8> (BYTEA), Vec<Option<u8>> (BYTEA[]), Uuid, DateTime<Utc>, NaiveDate,      NaiveTime, serde_json::Value, Vec<T>/Vec<Option<T>> arrays of those scalars,      Option<T> for nullable columns, and #[relora(text_enum)] enums";
+const SUPPORTED: &str = "supported types are bool, i16, i32, i64, f32, f64, String, Vec<u8> (BYTEA), Vec<Option<u8>> (BYTEA[]), Uuid, jiff::Timestamp (TIMESTAMPTZ), jiff::civil::Date (DATE), jiff::civil::Time (TIME), serde_json::Value, Vec<T>/Vec<Option<T>> arrays of those scalars, Option<T> for nullable columns, and #[relora(text_enum)] enums";
 
 /// Per-field type validation: rejects shapes that are detectably
 /// unsupported with a clear derive error instead of an obscure
@@ -180,7 +189,7 @@ fn validate_field_type(field: &FieldDef) -> syn::Result<()> {
     if field.is_enum() {
         if vec_inner(inner).is_some() {
             return Err(err(
-                "text_enum cannot be used on Vec<T>: arrays of text enums are not                  supported; store a single enum, or a Vec<String> of variant names"
+                "text_enum cannot be used on Vec<T>: arrays of text enums are not supported; store a single enum, or a Vec<String> of variant names"
                     .to_owned(),
             ));
         }
@@ -200,12 +209,8 @@ fn validate_supported(field: &FieldDef, ty: &Type) -> syn::Result<()> {
     if scalar_kind(ty).is_some() {
         return Ok(());
     }
-    if is_datetime_like(ty) {
-        // DateTime<Local> / DateTime<FixedOffset> / bare DateTime:
-        // timestamps are TIMESTAMPTZ and decode as DateTime<Utc>.
-        return Err(err(format!(
-            "only DateTime<Utc> is supported for timestamps (not DateTime<Local>              or other zones); convert to Utc before storing ({SUPPORTED})"
-        )));
+    if let Some(message) = temporal_guidance(ty) {
+        return Err(err(format!("{message} ({SUPPORTED})")));
     }
     if let Some(element) = vec_inner(ty) {
         return validate_array_element(field, &element);
@@ -215,7 +220,7 @@ fn validate_supported(field: &FieldDef, ty: &Type) -> syn::Result<()> {
     }
     if !matches!(ty, Type::Path(_)) {
         return Err(err(format!(
-            "unsupported field type: references, tuples, and fixed arrays have no              column mapping ({SUPPORTED})"
+            "unsupported field type: references, tuples, and fixed arrays have no column mapping ({SUPPORTED})"
         )));
     }
     // Custom type: may implement IntoValue/FromValue itself.
@@ -231,16 +236,14 @@ fn validate_array_element(field: &FieldDef, element: &Type) -> syn::Result<()> {
     if let Some(inner) = option_inner(element) {
         if option_inner(&inner).is_some() {
             return Err(err(format!(
-                "Vec<Option<Option<T>>> is not supported; use Vec<Option<T>>                  for nullable elements ({SUPPORTED})"
+                "Vec<Option<Option<T>>> is not supported; use Vec<Option<T>> for nullable elements ({SUPPORTED})"
             )));
         }
         if is_u8(&inner) || scalar_kind(&inner).is_some() {
             return Ok(());
         }
-        if is_datetime_like(&inner) {
-            return Err(err(format!(
-                "only DateTime<Utc> is supported for timestamps ({SUPPORTED})"
-            )));
+        if let Some(message) = temporal_guidance(&inner) {
+            return Err(err(format!("{message} ({SUPPORTED})")));
         }
         if vec_inner(&inner).is_some() {
             return Err(err(format!(
@@ -254,10 +257,8 @@ fn validate_array_element(field: &FieldDef, element: &Type) -> syn::Result<()> {
         }
         return Ok(()); // custom ArrayElement type
     }
-    if is_datetime_like(element) {
-        return Err(err(format!(
-            "only DateTime<Utc> is supported for timestamps (not DateTime<Local>              or other zones) ({SUPPORTED})"
-        )));
+    if let Some(message) = temporal_guidance(element) {
+        return Err(err(format!("{message} ({SUPPORTED})")));
     }
     if vec_inner(element).is_some() {
         return Err(err(format!(
@@ -275,10 +276,39 @@ fn validate_array_element(field: &FieldDef, element: &Type) -> syn::Result<()> {
     Ok(()) // custom ArrayElement type
 }
 
+/// Guidance for date/time types that look temporal but have no
+/// column mapping, or `None` for other types. A civil
+/// `DateTime` is not an instant (no zone/offset), a zoned
+/// datetime carries a zone Relora does not store, and the
+/// legacy naive names predate the jiff types.
+fn temporal_guidance(ty: &Type) -> Option<&'static str> {
+    if is_zoned_like(ty) {
+        return Some(
+            "zoned datetimes are not supported for timestamps; convert to jiff::Timestamp first (for example with .timestamp())",
+        );
+    }
+    if is_datetime_like(ty) {
+        return Some(
+            "civil DateTime has no time zone or offset and is not an instant; use jiff::Timestamp for TIMESTAMPTZ columns",
+        );
+    }
+    match crate::types::last_segment_name(ty).as_deref() {
+        Some("NaiveDateTime") => {
+            Some("naive datetimes are not supported; use jiff::Timestamp for TIMESTAMPTZ columns")
+        }
+        Some("NaiveDate") => Some("use jiff::civil::Date for DATE columns"),
+        Some("NaiveTime") => Some("use jiff::civil::Time for TIME columns"),
+        _ => None,
+    }
+}
+
 /// Canonical qualified paths of detectably unsupported types
 /// (exact segment lists; see [`known_unsupported`]).
 const QUALIFIED_UNSUPPORTED: &[&[&str]] = &[
-    &["chrono", "NaiveDateTime"],
+    &["jiff", "civil", "DateTime"],
+    &["civil", "DateTime"],
+    &["jiff", "ZonedDateTime"],
+    &["jiff", "tz", "TimeZone"],
     &["rust_decimal", "Decimal"],
     &["bigdecimal", "BigDecimal"],
     &["std", "boxed", "Box"],
@@ -328,7 +358,7 @@ const QUALIFIED_UNSUPPORTED: &[&[&str]] = &[
 /// bare name counts (the overwhelmingly common import, as with
 /// bare `Value` for JSON), as do the canonical `std`/`core`/
 /// `alloc` paths and the well-known crate paths for
-/// `NaiveDateTime`/`Decimal`.
+/// civil `DateTime`/`Decimal`.
 fn known_unsupported(ty: &Type) -> Option<String> {
     let segments = path_segments(ty)?;
     let path: Vec<&str> = segments.iter().map(String::as_str).collect();
@@ -348,6 +378,8 @@ fn known_unsupported(ty: &Type) -> Option<String> {
                 | "char"
                 | "str"
                 | "NaiveDateTime"
+                | "NaiveDate"
+                | "NaiveTime"
                 | "Decimal"
                 | "Box"
                 | "Rc"

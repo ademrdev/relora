@@ -22,7 +22,8 @@
 //! Cursors are capped at 4 KiB; ordering values too large to fit
 //! are an error rather than an unbounded token.
 
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use jiff::Timestamp;
+use jiff::civil::{Date, Time};
 use uuid::Uuid;
 
 use crate::condition::{Condition, Direction, Op, Order};
@@ -258,9 +259,12 @@ fn tag_value(value: &Value, depth: usize) -> Result<serde_json::Value> {
         Value::Text(v) => serde_json::json!(["text", v]),
         Value::Bytes(v) => serde_json::json!(["bytes", base64url_encode(v)]),
         Value::Uuid(v) => serde_json::json!(["uuid", v.to_string()]),
-        Value::Timestamp(v) => serde_json::json!(["timestamp", v.to_rfc3339()]),
-        Value::Date(v) => serde_json::json!(["date", v.format("%Y-%m-%d").to_string()]),
-        Value::Time(v) => serde_json::json!(["time", v.format("%H:%M:%S%.f").to_string()]),
+        // RFC 3339 / ISO 8601 text: full nanosecond precision,
+        // and cursors issued before the jiff migration (offset
+        // form `+00:00`) still parse to the same instant.
+        Value::Timestamp(v) => serde_json::json!(["timestamp", v.to_string()]),
+        Value::Date(v) => serde_json::json!(["date", v.to_string()]),
+        Value::Time(v) => serde_json::json!(["time", v.to_string()]),
         Value::Json(v) => {
             // The scanner counts the k-array and tagged-pair
             // levels too, so JSON may nest at most
@@ -344,23 +348,26 @@ fn untag_value(tagged: &serde_json::Value, depth: usize) -> Result<Value> {
                 .and_then(|text| Uuid::parse_str(text).ok())
                 .ok_or_else(invalid_cursor)?,
         ),
+        // A timestamp must carry an offset (`Z` or `+07:00`):
+        // a naive civil datetime is not an instant and is
+        // rejected. Any offset is accepted and normalized to
+        // the instant it denotes.
         "timestamp" => Value::Timestamp(
             payload
                 .as_str()
-                .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
-                .map(|parsed| parsed.with_timezone(&Utc))
+                .and_then(|text| text.parse::<Timestamp>().ok())
                 .ok_or_else(invalid_cursor)?,
         ),
         "date" => Value::Date(
             payload
                 .as_str()
-                .and_then(|text| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
+                .and_then(|text| text.parse::<Date>().ok())
                 .ok_or_else(invalid_cursor)?,
         ),
         "time" => Value::Time(
             payload
                 .as_str()
-                .and_then(|text| NaiveTime::parse_from_str(text, "%H:%M:%S%.f").ok())
+                .and_then(|text| text.parse::<Time>().ok())
                 .ok_or_else(invalid_cursor)?,
         ),
         "json" => Value::Json(payload.clone()),
@@ -760,9 +767,9 @@ mod tests {
             Value::F64(-2.25),
             Value::Bytes(vec![0, 159, 255]),
             Value::Uuid(Uuid::from_u128(9)),
-            Value::Timestamp(DateTime::from_timestamp(1_700_000_000, 123).unwrap()),
-            Value::Date(NaiveDate::from_ymd_opt(2026, 12, 21).unwrap()),
-            Value::Time(NaiveTime::from_hms_nano_opt(6, 30, 0, 5).unwrap()),
+            Value::Timestamp(Timestamp::new(1_700_000_000, 123).unwrap()),
+            Value::Date(Date::new(2026, 12, 21).unwrap()),
+            Value::Time(Time::new(6, 30, 0, 5).unwrap()),
             Value::Json(serde_json::json!({"k": [1, "x"]})),
             Value::array(ArrayElementType::Text, vec![Value::Text("a".to_owned())]).unwrap(),
         ] {
@@ -773,6 +780,41 @@ mod tests {
                 "round trip failed"
             );
         }
+    }
+
+    #[test]
+    fn cursor_temporal_text_forms() {
+        // Offsets normalize to the instant they denote, and the
+        // pre-jiff offset form (`+00:00`) still decodes.
+        let utc = untag_value(
+            &serde_json::json!(["timestamp", "2026-12-21T03:00:00.123456789+00:00"]),
+            0,
+        )
+        .unwrap();
+        let jakarta = untag_value(
+            &serde_json::json!(["timestamp", "2026-12-21T10:00:00.123456789+07:00"]),
+            0,
+        )
+        .unwrap();
+        assert_eq!(utc, jakarta);
+        assert_eq!(
+            utc,
+            Value::Timestamp("2026-12-21T03:00:00.123456789Z".parse().unwrap())
+        );
+        // A naive civil datetime is not an instant: rejected.
+        assert!(untag_value(&serde_json::json!(["timestamp", "2026-12-21T03:00:00"]), 0).is_err());
+        assert!(untag_value(&serde_json::json!(["timestamp", "infinity"]), 0).is_err());
+        // Date/time text forms, including invalid calendar dates.
+        assert_eq!(
+            untag_value(&serde_json::json!(["date", "2024-02-29"]), 0).unwrap(),
+            Value::Date(Date::new(2024, 2, 29).unwrap())
+        );
+        assert!(untag_value(&serde_json::json!(["date", "2023-02-29"]), 0).is_err());
+        assert_eq!(
+            untag_value(&serde_json::json!(["time", "23:59:59.999999999"]), 0).unwrap(),
+            Value::Time(Time::new(23, 59, 59, 999_999_999).unwrap())
+        );
+        assert!(untag_value(&serde_json::json!(["time", "24:00:00"]), 0).is_err());
     }
 
     #[test]

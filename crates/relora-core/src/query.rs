@@ -450,7 +450,7 @@ impl<M: Model> Query<M> {
     pub(crate) fn reject_locking(&self, operation: &str) -> Result<()> {
         if self.lock.is_some() {
             return Err(Error::invalid_query(format!(
-                "{operation} does not support row locking                  (for_update/for_share/skip_locked/no_wait);                  fetch the page, then lock rows by primary key                  inside a transaction"
+                "{operation} does not support row locking (for_update/for_share/skip_locked/no_wait); fetch the page, then lock rows by primary key inside a transaction"
             )));
         }
         Ok(())

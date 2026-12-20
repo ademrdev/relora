@@ -44,7 +44,7 @@ pub fn quote_ident(name: &str) -> Result<String> {
         Ok(format!("\"{name}\""))
     } else {
         Err(Error::invalid_query(format!(
-            "invalid SQL identifier ({} bytes): expected              [A-Za-z_][A-Za-z0-9_]* up to {MAX_IDENTIFIER_BYTES} bytes",
+            "invalid SQL identifier ({} bytes): expected [A-Za-z_][A-Za-z0-9_]* up to {MAX_IDENTIFIER_BYTES} bytes",
             name.len()
         )))
     }

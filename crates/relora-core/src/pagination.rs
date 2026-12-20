@@ -246,7 +246,7 @@ impl<M: Model> Query<M> {
             }
             if column.sensitive() {
                 return Err(Error::invalid_query(format!(
-                    "cursor pagination cannot order by sensitive column {}:                      cursor values are readable by the holder",
+                    "cursor pagination cannot order by sensitive column {}: cursor values are readable by the holder",
                     term.column
                 )));
             }
@@ -261,7 +261,7 @@ impl<M: Model> Query<M> {
                 .is_some_and(crate::meta::ColumnMeta::sensitive)
             {
                 return Err(Error::invalid_query(format!(
-                    "cursor pagination cannot order by sensitive column {}:                      cursor values are readable by the holder",
+                    "cursor pagination cannot order by sensitive column {}: cursor values are readable by the holder",
                     term.column
                 )));
             }

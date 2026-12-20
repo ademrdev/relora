@@ -4,7 +4,8 @@
 //! fields convert into `Value`s for binding, and backend rows decode
 //! into `Value`s for model construction. Supported field types:
 //! `i16`, `i32`, `i64`, `f32`, `f64`, `bool`, `String`, `Vec<u8>`
-//! (bytea), [`Uuid`], `DateTime<Utc>`, `NaiveDate`, `NaiveTime`,
+//! (bytea), [`Uuid`], [`jiff::Timestamp`] (`TIMESTAMPTZ`),
+//! [`jiff::civil::Date`] (`DATE`), [`jiff::civil::Time`] (`TIME`),
 //! `serde_json::Value`, `Vec<T>` arrays of those scalars, `Option<T>`
 //! for nullable columns, and text enums via [`TextEnum`].
 //!
@@ -19,14 +20,26 @@
 //! JSON is `JSONB` only: decoding a naive `TIMESTAMP` or plain
 //! `JSON` column yields [`crate::Error::Decode`] explaining the
 //! required type, rather than silently assuming UTC or accepting a
-//! type whose equality semantics differ.
+//! type whose equality semantics differ. Date/time types come from
+//! [jiff](https://docs.rs/jiff), re-exported as `relora::jiff` (and
+//! `relora_core::jiff`) so models need no direct jiff dependency
+//! unless they want one. Postgres stores timestamps and times at
+//! microsecond precision: sub-microsecond nanoseconds in a
+//! [`jiff::Timestamp`] or [`jiff::civil::Time`] are truncated
+//! (floored) when bound, and Postgres `infinity` / `-infinity`
+//! timestamp and date values have no jiff representation, so they
+//! are decode errors (with the infinity/out-of-range detail
+//! preserved, sanitized). Conversely, jiff timestamps/dates
+//! earlier than Postgres can store (4713 BC) are encode errors
+//! before anything is sent.
 //!
 //! `Debug` for `Value` is redacted (variant name and length only) so
 //! values can never leak into logs through formatting.
 
 use std::fmt;
 
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use jiff::Timestamp;
+use jiff::civil::{Date, Time};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
@@ -140,11 +153,11 @@ pub enum Value {
     /// `UUID`.
     Uuid(Uuid),
     /// `TIMESTAMPTZ` only; naive `TIMESTAMP` is rejected on decode.
-    Timestamp(DateTime<Utc>),
+    Timestamp(Timestamp),
     /// `DATE`.
-    Date(NaiveDate),
+    Date(Date),
     /// `TIME`.
-    Time(NaiveTime),
+    Time(Time),
     /// `JSONB` only; plain `JSON` is rejected on decode.
     Json(serde_json::Value),
     /// A Postgres array of scalar values with a known element
@@ -392,9 +405,9 @@ scalar_conversions! {
     f64 => F64,
     String => Text,
     Uuid => Uuid,
-    DateTime<Utc> => Timestamp,
-    NaiveDate => Date,
-    NaiveTime => Time,
+    Timestamp => Timestamp,
+    Date => Date,
+    Time => Time,
     serde_json::Value => Json,
 }
 
@@ -758,5 +771,47 @@ mod tests {
             "{msg}"
         );
         assert!(!msg.contains("secret"), "{msg}");
+    }
+
+    #[test]
+    fn temporal_round_trips() {
+        // Timestamp: instant with nanosecond precision, pre-epoch
+        // included; arrays keep the element type.
+        let ts = Timestamp::new(1_700_000_000, 123_456_789).unwrap();
+        assert_eq!(ts.to_value(), Value::Timestamp(ts));
+        assert_eq!(
+            Timestamp::from_value(Value::Timestamp(ts), "at").unwrap(),
+            ts
+        );
+        let before_epoch = Timestamp::new(-1, -500_000_000).unwrap();
+        assert_eq!(
+            Timestamp::from_value(before_epoch.to_value(), "at").unwrap(),
+            before_epoch
+        );
+        let stamps = vec![Some(ts), None];
+        assert_eq!(
+            stamps.to_value(),
+            Value::Array {
+                element: ArrayElementType::Timestamp,
+                items: vec![Value::Timestamp(ts), Value::Null],
+            }
+        );
+        assert_eq!(
+            Vec::<Option<Timestamp>>::from_value(stamps.to_value(), "at").unwrap(),
+            stamps
+        );
+        // Civil date/time: leap day and end-of-day nanoseconds.
+        let date = Date::new(2024, 2, 29).unwrap();
+        assert_eq!(Date::from_value(date.to_value(), "d").unwrap(), date);
+        assert_eq!(
+            Vec::<Date>::from_value(vec![date].to_value(), "d").unwrap(),
+            vec![date]
+        );
+        let time = Time::new(23, 59, 59, 999_999_999).unwrap();
+        assert_eq!(Time::from_value(time.to_value(), "t").unwrap(), time);
+        // Mismatches name the jiff type, never the value.
+        let err = Timestamp::from_value(Value::Date(date), "at").unwrap_err();
+        assert!(err.to_string().contains("Timestamp"), "{err}");
+        assert!(!err.to_string().contains("2024"), "{err}");
     }
 }

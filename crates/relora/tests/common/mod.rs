@@ -10,9 +10,9 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::sync::Mutex;
 
-use chrono::{DateTime, Utc};
 use relora::Model as DeriveModel;
 use relora::core::{Executor, Model, RawRow, Sql, Value};
+use relora::jiff::Timestamp;
 
 /// Soft-deletable, versioned user used across Phase 2 tests.
 #[derive(Debug, Clone, PartialEq, DeriveModel)]
@@ -31,13 +31,13 @@ pub struct User {
     pub age: i32,
     /// Creation timestamp.
     #[relora(created_at)]
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Update timestamp.
     #[relora(updated_at)]
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
     /// Soft-delete timestamp.
     #[relora(soft_delete)]
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<Timestamp>,
     /// Optimistic-lock version.
     #[relora(version)]
     pub version: i64,
@@ -62,8 +62,8 @@ pub fn sample_user(id: i64, email: &str, age: i32) -> User {
         email: email.to_owned(),
         nickname: Some("nick".to_owned()),
         age,
-        created_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
-        updated_at: DateTime::from_timestamp(1_700_000_100, 0).unwrap(),
+        created_at: Timestamp::from_second(1_700_000_000).unwrap(),
+        updated_at: Timestamp::from_second(1_700_000_100).unwrap(),
         deleted_at: None,
         version: 3,
     }

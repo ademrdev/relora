@@ -12,14 +12,13 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+jiff = { version = "1", default-features = false, features = ["std"] }
 relora-core = { version = "0.0.1", path = "../relora-core" }
 serde_json = "1"
 sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",
     "tls-rustls-ring-webpki",
     "postgres",
-    "chrono",
     "uuid",
     "json",
 ] }

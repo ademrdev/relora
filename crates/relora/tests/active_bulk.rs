@@ -103,7 +103,7 @@ async fn save_checks_version_and_never_writes_managed_lifecycle() {
     let mut user = sample_user(7, "ada@x.io", 18);
     user.nickname = Some("ada".to_owned());
     // Even mutated lifecycle fields on self are never written.
-    user.created_at = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    user.created_at = relora::jiff::Timestamp::from_second(1_800_000_000).unwrap();
     let stub = Stub::with_users(&[user.clone()]);
     user.save(&stub).await.unwrap();
     let (sql, params) = stub.call(0);
@@ -129,7 +129,7 @@ async fn save_checks_version_and_never_writes_managed_lifecycle() {
     // Saving a trashed instance conflicts (the IS NULL guard
     // matches no row) instead of resurrecting it.
     let mut trashed = sample_user(7, "ada@x.io", 18);
-    trashed.deleted_at = Some(chrono::DateTime::from_timestamp(1_700_000_200, 0).unwrap());
+    trashed.deleted_at = Some(relora::jiff::Timestamp::from_second(1_700_000_200).unwrap());
     let stub = Stub::with_users(&[]);
     let err = trashed.save(&stub).await.unwrap_err();
     assert!(matches!(err, Error::Conflict { .. }), "{err:?}");

@@ -43,13 +43,19 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: Test (all features)
         run: cargo test --workspace --all-features
-      - name: Phase 2 integration tests (real Postgres)
+      - name: Phase 2+3 integration tests (real Postgres)
         # RELORA_TEST_DATABASE_URL (job env) points at the Postgres
         # service above (database relora_test); integration tests
         # skip silently without it, so fail loudly if it is missing.
+        # Covers Phase 3 relation/include tests too: `-p relora`
+        # includes tests/postgres_include.rs (lazy accessors,
+        # batched/nested include against real Postgres); the
+        # explicit --test run below fails if that target is ever
+        # renamed away instead of silently dropping coverage.
         run: |
           test -n "$RELORA_TEST_DATABASE_URL"
           cargo test -p relora -p relora-postgres -p relora-migrate -p relora-test --all-features
+          cargo test -p relora --all-features --test postgres_include
       - name: Test (no default features)
         run: cargo test --workspace --no-default-features
       - name: Documentation
