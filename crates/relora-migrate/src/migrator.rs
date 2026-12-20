@@ -7,15 +7,10 @@
 //! `-- relora:no-transaction`, and out-of-order pending migrations are
 //! an error unless explicitly allowed.
 
+use sqlx::{PgConnection, PgPool};
 use std::path::Path;
-use std::time::{Duration, Instant};
 
-use sqlx::{PgConnection, PgPool, Row as _};
-
-use crate::db::{
-    LOCK_KEY, LockedSession, apply_one, ensure_table, fetch_applied, fetch_applied_readonly,
-    revert_one,
-};
+use crate::db::{apply_one, fetch_applied, fetch_applied_readonly, revert_one};
 use crate::error::{Error, Result};
 use crate::migration::Migration;
 use crate::report::{
@@ -96,7 +91,7 @@ impl Migrator {
     /// migrations in the same run stay applied).
     #[tracing::instrument(skip_all)]
     pub async fn run(&self, pool: &PgPool) -> Result<RunReport> {
-        let session = self.locked_connection(pool).await?;
+        let session = crate::lock::locked_connection(pool, &self.options).await?;
         let mut guard = session.guard().await;
         let result = match guard.conn() {
             Ok(conn) => self.run_locked(conn).await,
@@ -119,7 +114,7 @@ impl Migrator {
     /// described for [`Migrator::run`].
     #[tracing::instrument(skip_all, fields(steps))]
     pub async fn revert(&self, pool: &PgPool, steps: usize) -> Result<RevertReport> {
-        let session = self.locked_connection(pool).await?;
+        let session = crate::lock::locked_connection(pool, &self.options).await?;
         let mut guard = session.guard().await;
         let result = match guard.conn() {
             Ok(conn) => self.revert_locked(conn, steps).await,
@@ -183,7 +178,7 @@ impl Migrator {
         if reason.trim().is_empty() {
             return Err(Error::RepairReasonRequired);
         }
-        let session = self.locked_connection(pool).await?;
+        let session = crate::lock::locked_connection(pool, &self.options).await?;
         let mut guard = session.guard().await;
         let result = match guard.conn() {
             Ok(conn) => self.repair_locked(conn, version, reason).await,
@@ -421,107 +416,5 @@ impl Migrator {
             });
         }
         Ok(())
-    }
-
-    /// Acquires a dedicated connection holding the advisory lock.
-    ///
-    /// The connection is detached from the pool: it is never returned
-    /// while possibly holding the session lock. Callers must end with
-    /// `finish_locked`; if the future is cancelled, dropping the
-    /// detached connection closes the session and Postgres releases
-    /// the lock (audit H2).
-    ///
-    /// Caveat: session advisory locks require a direct connection or
-    /// `PgBouncer` in session-pooling mode. Under `PgBouncer` transaction
-    /// pooling the lock does not reliably serialize migrators; run
-    /// migrations against a direct/session endpoint.
-    async fn locked_connection(&self, pool: &PgPool) -> Result<LockedSession> {
-        let conn = pool
-            .acquire()
-            .await
-            .map_err(|e| Error::database("acquire connection", e))?;
-        let mut conn = conn.detach();
-        // Identify the session before anything can strand it: set a
-        // unique application_name marker and read pid + backend_start,
-        // then construct the Drop guard immediately. Cancellation at
-        // any later point (lock wait, ensure_table) is then covered
-        // by identity-verified cleanup (audit A2-M3).
-        let app_marker = format!(
-            "relora-migrator:{}:{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos())
-        );
-        let identity: std::result::Result<(i32, String), sqlx::Error> = async {
-            sqlx::query("SELECT set_config('application_name', $1, false)")
-                .bind(&app_marker)
-                .execute(&mut conn)
-                .await?;
-            let row = sqlx::query(
-                "SELECT pid, backend_start::text AS backend_start                  FROM pg_stat_activity WHERE pid = pg_backend_pid()",
-            )
-            .fetch_one(&mut conn)
-            .await?;
-            Ok((
-                row.try_get("pid")?,
-                row.try_get("backend_start")?,
-            ))
-        }
-        .await;
-        let (backend_pid, backend_start) = match identity {
-            Ok(identity) => identity,
-            Err(error) => {
-                let _ = sqlx::Connection::close(conn).await;
-                return Err(Error::database("identify migration session", error));
-            }
-        };
-        let session =
-            LockedSession::new(conn, pool.clone(), backend_pid, backend_start, app_marker);
-        let mut guard = session.guard().await;
-        let conn = match guard.conn() {
-            Ok(conn) => conn,
-            Err(error) => {
-                drop(guard);
-                session.finish().await;
-                return Err(error);
-            }
-        };
-        let deadline = Instant::now() + self.options.lock_timeout;
-        loop {
-            let locked: bool = match sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
-                .bind(LOCK_KEY)
-                .fetch_one(&mut *conn)
-                .await
-            {
-                Ok(locked) => locked,
-                Err(e) => {
-                    drop(guard);
-                    session.finish().await;
-                    return Err(Error::database("acquire advisory lock", e));
-                }
-            };
-            if locked {
-                break;
-            }
-            if Instant::now() >= deadline {
-                drop(guard);
-                session.finish().await;
-                return Err(Error::LockTimeout {
-                    timeout_ms: u64::try_from(self.options.lock_timeout.as_millis())
-                        .unwrap_or(u64::MAX),
-                });
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        // Create the tracking table only under the lock, avoiding a
-        // concurrent CREATE TABLE race.
-        if let Err(error) = ensure_table(conn).await {
-            drop(guard);
-            session.finish().await;
-            return Err(error);
-        }
-        drop(guard);
-        Ok(session)
     }
 }

@@ -48,6 +48,17 @@ jobs:
       - name: Documentation
         run: cargo doc --workspace --all-features --no-deps
 
+  macro-probe:
+    name: macro compile probe (ignored by default, A3-M2)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - name: Macro compile probe
+        run: cargo test -p relora-migrate --test macro_compile -- --ignored
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest

@@ -141,7 +141,12 @@ fn new_migration(dir: &Path, name: &str) -> Result<(), String> {
             "migration {version}_{name} already exists; wait a second and retry"
         ));
     }
-    let up = format!("-- Migration: {name}\n-- Write forward SQL here.\n");
+    let up = format!(
+        "-- Migration: {name}\n\
+         -- Write forward SQL here.\n\
+         -- Until then this file fails validation on purpose: an\n\
+         -- empty/comment-only up must never apply as a no-op.\n"
+    );
     // NOTE: the template must not contain the literal irreversible
     // marker, or every scaffolded migration would be born irreversible
     // (audit H1). The marker is spelled with spaces around the colon.
@@ -190,7 +195,23 @@ mod tests {
         // A2-H2: untouched template must fail validation, not load
         // as a silent no-op revert.
         assert!(relora_migrate::Migrator::from_dir(&dir).is_err());
-        // User writes real down SQL (keeping template comments).
+        // A3-H1: filling only the down still fails (empty up).
+        std::fs::write(down_path, format!("{template}DROP TABLE users;\n")).unwrap();
+        assert!(relora_migrate::Migrator::from_dir(&dir).is_err());
+        // Filling only the up still fails (empty down).
+        let up_path = entries
+            .iter()
+            .find(|p| p.to_string_lossy().ends_with(".up.sql"))
+            .unwrap();
+        let up_template = std::fs::read_to_string(up_path).unwrap();
+        std::fs::write(
+            up_path,
+            format!("{up_template}CREATE TABLE users (id int);\n"),
+        )
+        .unwrap();
+        std::fs::write(down_path, &template).unwrap();
+        assert!(relora_migrate::Migrator::from_dir(&dir).is_err());
+        // Both filled loads as revertible.
         std::fs::write(down_path, format!("{template}DROP TABLE users;\n")).unwrap();
         let migrator = relora_migrate::Migrator::from_dir(&dir).unwrap();
         assert_eq!(migrator.migrations()[0].irreversible_reason(), None);

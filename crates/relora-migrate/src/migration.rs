@@ -10,236 +10,12 @@
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
-
-/// Direction of a migration file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-    /// Forward migration (`.up.sql`).
-    Up,
-    /// Reverse migration (`.down.sql`).
-    Down,
-}
-
-/// Parsed components of a migration file name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParsedFileName {
-    /// Timestamp version.
-    pub version: i64,
-    /// Migration slug name.
-    pub name: String,
-    /// File direction.
-    pub direction: Direction,
-}
-
-/// Parses a migration file name.
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidFileName`] if the name does not match
-/// `<14-digit version>_<slug>.up.sql` or `.down.sql`, and
-/// [`Error::InvalidName`] if the slug is invalid.
-pub fn parse_file_name(file_name: &str) -> Result<ParsedFileName> {
-    let invalid = || Error::InvalidFileName {
-        file_name: file_name.to_owned(),
-    };
-    let (stem, direction) = if let Some(stem) = file_name.strip_suffix(".up.sql") {
-        (stem, Direction::Up)
-    } else if let Some(stem) = file_name.strip_suffix(".down.sql") {
-        (stem, Direction::Down)
-    } else {
-        return Err(invalid());
-    };
-    let (version_str, name) = stem.split_once('_').ok_or_else(invalid)?;
-    if version_str.len() != 14 || !version_str.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(invalid());
-    }
-    let version: i64 = version_str.parse().map_err(|_| invalid())?;
-    validate_version(version).map_err(|_| invalid())?;
-    validate_name(name)?;
-    Ok(ParsedFileName {
-        version,
-        name: name.to_owned(),
-        direction,
-    })
-}
-
-/// Validates a migration slug: lowercase letters, digits, underscores,
-/// starting with a letter.
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidName`] for anything else.
-pub fn validate_name(name: &str) -> Result<()> {
-    let valid = !name.is_empty()
-        && name.len() <= 100
-        && name.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-    if valid {
-        Ok(())
-    } else {
-        Err(Error::InvalidName {
-            name: name.to_owned(),
-        })
-    }
-}
-
-/// Validates a timestamp version: exactly `YYYYMMDDHHMMSS` with a real
-/// calendar date (leap years honored) and time of day.
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidVersion`] for anything else, including
-/// 14-digit values with impossible fields such as month 99.
-pub fn validate_version(version: i64) -> Result<()> {
-    let invalid = || Error::InvalidVersion { version };
-    if !(10_000_000_000_000..=99_999_999_999_999).contains(&version) {
-        return Err(invalid());
-    }
-    let second = version % 100;
-    let minute = (version / 100) % 100;
-    let hour = (version / 10_000) % 100;
-    let day = (version / 1_000_000) % 100;
-    let month = (version / 100_000_000) % 100;
-    let year = version / 10_000_000_000;
-    if hour > 23 || minute > 59 || second > 59 || !(1..=12).contains(&month) {
-        return Err(invalid());
-    }
-    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    let days_in_month = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return Err(invalid()),
-    };
-    if day < 1 || day > days_in_month {
-        return Err(invalid());
-    }
-    Ok(())
-}
-
-/// Returns the irreversible reason if the down SQL carries the marker.
-///
-/// The marker is a line of the form `-- relora:irreversible <reason>`.
-/// A marker without a reason yields `"no reason given"`.
-#[must_use]
-pub fn irreversible_reason(down_sql: &str) -> Option<String> {
-    parse_irreversible_marker(down_sql).ok().flatten()
-}
-
-/// Parses the irreversible marker strictly.
-///
-/// The marker line must be exactly `-- relora:irreversible` optionally
-/// followed by whitespace and a reason (so `-- relora:irreversiblefoo`
-/// does not match), and every other line must be blank or a comment:
-/// a marker mixed with executable SQL is an error, not a migration
-/// that silently never reverts.
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidIrreversibleMarker`] when a marker-like line
-/// is malformed or combined with executable SQL. Version/name in the
-/// error are filled by the caller via [`Migration::validate`]; here
-/// they are zero/empty placeholders replaced before surfacing.
-pub fn parse_irreversible_marker(down_sql: &str) -> Result<Option<String>> {
-    let mut reason: Option<String> = None;
-    for line in down_sql.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Some(rest) = trimmed.strip_prefix("-- relora:irreversible") {
-            if (!rest.is_empty() && !rest.starts_with(char::is_whitespace)) || reason.is_some() {
-                return Err(marker_error());
-            }
-            let text = rest.trim();
-            reason = Some(if text.is_empty() {
-                "no reason given".to_owned()
-            } else {
-                text.to_owned()
-            });
-        } else if is_near_miss_marker(trimmed) {
-            // e.g. `--relora:irreversible` or `--\trelora:irreversible`:
-            // clearly meant as the marker, but not the exact form.
-            // Reject loudly instead of treating it as a plain comment
-            // (audit A2-H2).
-            return Err(marker_error());
-        }
-    }
-    if has_executable_sql(down_sql) && reason.is_some() {
-        return Err(marker_error());
-    }
-    Ok(reason)
-}
-
-/// Whether a comment line looks like a malformed irreversible marker:
-/// dashes, optional whitespace, then `relora:irreversible`, without
-/// being the exact `-- relora:irreversible` form.
-fn is_near_miss_marker(trimmed: &str) -> bool {
-    let Some(rest) = trimmed.strip_prefix("--") else {
-        return false;
-    };
-    rest.trim_start_matches('-')
-        .trim_start()
-        .starts_with("relora:irreversible")
-        && !trimmed.starts_with("-- relora:irreversible")
-}
-
-/// Whether SQL text contains anything executable: non-whitespace
-/// outside line (`--`) and block (`/* */`, nestable) comments.
-///
-/// This is a lexical approximation: comment markers inside string
-/// literals or dollar-quoted bodies can confuse it, which can only
-/// make validation stricter or looser for exotic down files, never
-/// execute anything.
-#[must_use]
-pub fn has_executable_sql(sql: &str) -> bool {
-    let bytes = sql.as_bytes();
-    let mut i = 0;
-    let mut block_depth = 0usize;
-    while i < bytes.len() {
-        if block_depth > 0 {
-            if bytes[i..].starts_with(b"/*") {
-                block_depth += 1;
-                i += 2;
-            } else if bytes[i..].starts_with(b"*/") {
-                block_depth -= 1;
-                i += 2;
-            } else {
-                i += 1;
-            }
-        } else if bytes[i..].starts_with(b"--") {
-            // Line comment: skip to end of line.
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-        } else if bytes[i..].starts_with(b"/*") {
-            block_depth = 1;
-            i += 2;
-        } else if bytes[i].is_ascii_whitespace() {
-            i += 1;
-        } else {
-            return true;
-        }
-    }
-    false
-}
-
-fn marker_error() -> Error {
-    Error::InvalidIrreversibleMarker {
-        version: 0,
-        name: String::new(),
-    }
-}
-
-/// Whether the SQL carries the `-- relora:no-transaction` marker.
-#[must_use]
-pub fn has_no_transaction_marker(sql: &str) -> bool {
-    sql.lines()
-        .any(|line| line.trim() == "-- relora:no-transaction")
-}
+pub use crate::markers::{
+    has_executable_sql, has_no_transaction_marker, irreversible_reason, parse_irreversible_marker,
+};
+pub use crate::naming::{
+    Direction, ParsedFileName, parse_file_name, validate_name, validate_version,
+};
 
 /// SHA-256 checksum (lowercase hex) over up SQL, a NUL separator, and
 /// down SQL. Editing either file changes the checksum.
@@ -314,6 +90,17 @@ impl Migration {
                 name: self.name.clone(),
             }
         })?;
+        // An empty/comment-only up would apply as a silent no-op
+        // while recording success (audit A3-H1). Reject at
+        // load/validate time; this includes the untouched
+        // `migrate new` template. No no-op marker: a migration
+        // that changes nothing should not exist.
+        if !has_executable_sql(&self.up_sql) {
+            return Err(Error::EmptyUp {
+                version: self.version,
+                name: self.name.clone(),
+            });
+        }
         // An empty/comment-only down with no exact marker would
         // revert as a silent no-op while deleting the tracking
         // record (audit A2-H2). Reject at load/validate time; this
@@ -528,12 +315,50 @@ mod tests {
         assert!(has_executable_sql("/* c */ SELECT 1;"));
     }
 
+    /// A3-H1 regression: empty/comment/semicolon-only up must be
+    /// rejected, never apply as a silent no-op. Semicolon-only
+    /// down is likewise empty (A3 low).
+    #[test]
+    fn empty_up_and_semicolon_only_rejected() {
+        let v = 20_261_220_220_000;
+        for up in [
+            "",
+            "   \n\n",
+            "-- just a comment\n",
+            "/* block\n comment */\n",
+            ";",
+            " ; ; \n-- c\n;",
+            "-- Migration: a\n-- Write forward SQL here.\n",
+        ] {
+            assert!(
+                matches!(
+                    Migration::new(v, "a", up, "DROP TABLE a;"),
+                    Err(Error::EmptyUp { .. })
+                ),
+                "expected EmptyUp for {up:?}"
+            );
+        }
+        for down in [";", " ; ;\n-- c\n;"] {
+            assert!(
+                matches!(
+                    Migration::new(v, "a", "CREATE TABLE a (id int);", down),
+                    Err(Error::EmptyDown { .. })
+                ),
+                "expected EmptyDown for {down:?}"
+            );
+        }
+        assert!(!has_executable_sql("; -- c\n;"));
+        assert!(has_executable_sql("; SELECT 1;"));
+        // Both directions filled is accepted.
+        assert!(Migration::new(v, "a", "CREATE TABLE a (id int);", "DROP TABLE a;").is_ok());
+    }
+
     #[test]
     fn duplicate_versions_rejected_after_sort() {
         let mut migrations = vec![
-            Migration::new(20_261_220_220_100, "b", "", "SELECT 1;").unwrap(),
-            Migration::new(20_261_220_220_000, "a", "", "SELECT 1;").unwrap(),
-            Migration::new(20_261_220_220_100, "c", "", "SELECT 1;").unwrap(),
+            Migration::new(20_261_220_220_100, "b", "SELECT 1;", "SELECT 1;").unwrap(),
+            Migration::new(20_261_220_220_000, "a", "SELECT 1;", "SELECT 1;").unwrap(),
+            Migration::new(20_261_220_220_100, "c", "SELECT 1;", "SELECT 1;").unwrap(),
         ];
         assert!(matches!(
             sort_and_check_duplicates(&mut migrations),

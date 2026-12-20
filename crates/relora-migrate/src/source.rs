@@ -182,13 +182,13 @@ mod tests {
             EmbeddedMigration {
                 version: 20_261_220_220_100,
                 name: "b",
-                up_sql: "",
+                up_sql: "SELECT 1;",
                 down_sql: "SELECT 1;",
             },
             EmbeddedMigration {
                 version: 20_261_220_220_000,
                 name: "a",
-                up_sql: "",
+                up_sql: "SELECT 1;",
                 down_sql: "SELECT 1;",
             },
         ])
@@ -198,7 +198,7 @@ mod tests {
             load_embedded(&[EmbeddedMigration {
                 version: 20_261_220_220_000,
                 name: "Bad Name",
-                up_sql: "",
+                up_sql: "SELECT 1;",
                 down_sql: "SELECT 1;",
             }])
             .is_err()

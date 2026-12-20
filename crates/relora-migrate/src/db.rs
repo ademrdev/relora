@@ -55,8 +55,11 @@ pub(crate) async fn unlock(conn: &mut PgConnection) -> bool {
 /// it is never returned to the pool while possibly holding the lock.
 /// If the surrounding future is cancelled instead, dropping the
 /// detached connection closes the session with the same effect.
-pub(crate) async fn finish_locked(mut conn: PgConnection) {
-    if !unlock(&mut conn).await {
+pub(crate) async fn finish_locked(mut conn: PgConnection, lock_acquired: bool) {
+    // Only unlock when the lock was actually acquired: unlocking a
+    // never-locked session returns false and emitted a misleading
+    // warn on the lock-timeout path (audit A3 low).
+    if !lock_acquired || !unlock(&mut conn).await {
         let _ = conn.close().await;
     }
 }
@@ -79,6 +82,8 @@ pub(crate) struct LockedSession {
     backend_start: String,
     /// Unique `application_name` marker set on the locked session.
     app_marker: String,
+    /// Whether the advisory lock was actually acquired.
+    lock_acquired: std::sync::atomic::AtomicBool,
 }
 
 impl LockedSession {
@@ -95,7 +100,15 @@ impl LockedSession {
             backend_pid,
             backend_start,
             app_marker,
+            lock_acquired: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Records that the advisory lock was acquired, so `finish`
+    /// unlocks instead of silently closing (audit A3 low).
+    pub(crate) fn mark_lock_acquired(&self) {
+        self.lock_acquired
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Locks and returns a guard borrowing the connection.
@@ -109,7 +122,8 @@ impl LockedSession {
     pub(crate) async fn finish(self) {
         let conn = self.conn.lock().await.take();
         if let Some(conn) = conn {
-            finish_locked(conn).await;
+            let acquired = self.lock_acquired.load(std::sync::atomic::Ordering::SeqCst);
+            finish_locked(conn, acquired).await;
         }
     }
 }

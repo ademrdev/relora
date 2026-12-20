@@ -47,8 +47,12 @@
 
 mod db;
 mod error;
+mod error_debug;
+mod lock;
+mod markers;
 mod migration;
 mod migrator;
+mod naming;
 mod report;
 mod source;
 

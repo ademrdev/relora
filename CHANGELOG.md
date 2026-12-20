@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Audit 3/3 fixes: empty/comment/semicolon-only up files are rejected
+  with `Error::EmptyUp` instead of applying as silent no-ops
+  (semicolon-only down likewise rejected; `migrate new` template
+  warns for both directions); oversized modules split per domain
+  (markers/naming/lock/error-debug); macro compile probe test is
+  ignored by default and run in a dedicated CI job; lock-timeout
+  path no longer emits a misleading unlock warning.
 - Audit 2/3 fixes: no-transaction apply records dirty state before
   executing (cancellation/crash cannot leave invisible partial DDL);
   empty/comment-only/near-miss-marker down files are rejected instead

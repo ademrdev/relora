@@ -1,6 +1,11 @@
 //! A2-M2 regression: `migrations!` validates calendar/slug at
 //! compile time and supports absolute directory paths. Uses a
 //! throwaway crate and nested `cargo check`.
+//!
+//! Ignored by default (audit A3-M2): three nested `cargo check`
+//! runs took ~295s and dominated the workspace suite. CI runs it
+//! explicitly in the `macro-probe` job; locally:
+//! `cargo test -p relora-migrate --test macro_compile -- --ignored`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::path::{Path, PathBuf};
@@ -49,6 +54,7 @@ fn write_pair(dir: &Path, stem: &str) {
 }
 
 #[test]
+#[ignore = "nested cargo check probe (~minutes); run in CI macro-probe job or with --ignored"]
 fn macro_validates_and_supports_absolute_paths() {
     let base = std::env::temp_dir().join(format!("relora-macro-probe-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
