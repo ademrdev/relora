@@ -145,16 +145,14 @@ pub fn irreversible_reason(down_sql: &str) -> Option<String> {
 /// they are zero/empty placeholders replaced before surfacing.
 pub fn parse_irreversible_marker(down_sql: &str) -> Result<Option<String>> {
     let mut reason: Option<String> = None;
+    let mut has_sql = false;
     for line in down_sql.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
         if let Some(rest) = trimmed.strip_prefix("-- relora:irreversible") {
-            if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-                return Err(marker_error());
-            }
-            if reason.is_some() {
+            if (!rest.is_empty() && !rest.starts_with(char::is_whitespace)) || reason.is_some() {
                 return Err(marker_error());
             }
             let text = rest.trim();
@@ -163,22 +161,12 @@ pub fn parse_irreversible_marker(down_sql: &str) -> Result<Option<String>> {
             } else {
                 text.to_owned()
             });
-        } else if trimmed.starts_with("--") {
-            // Ordinary comment: allowed alongside the marker.
-            continue;
-        } else if reason.is_some() {
-            return Err(marker_error());
+        } else if !trimmed.starts_with("--") {
+            has_sql = true;
         }
-        // Executable SQL before any marker: keep scanning so a later
-        // marker mixed with SQL is still rejected below.
-        else if down_sql
-            .lines()
-            .any(|l| l.trim().starts_with("-- relora:irreversible"))
-        {
-            return Err(marker_error());
-        } else {
-            return Ok(None);
-        }
+    }
+    if has_sql && reason.is_some() {
+        return Err(marker_error());
     }
     Ok(reason)
 }

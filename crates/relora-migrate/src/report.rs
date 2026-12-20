@@ -51,6 +51,9 @@ pub struct RunReport {
 pub struct RevertReport {
     /// Migrations reverted by this call, in revert order.
     pub reverted: Vec<AppliedMigration>,
+    /// Steps requested; greater than `reverted.len()` when fewer
+    /// migrations were applied than requested.
+    pub requested: usize,
 }
 
 /// Applied and pending migrations.
@@ -89,6 +92,15 @@ pub enum ValidationIssue {
         /// Latest applied version.
         latest_applied: i64,
     },
+    /// Applied migration renamed in the source.
+    NameMismatch {
+        /// Migration version.
+        version: i64,
+        /// Name recorded when applied.
+        applied_name: String,
+        /// Name in the current source.
+        source_name: String,
+    },
     /// Previous no-transaction migration failed partway.
     DirtyState {
         /// Migration version.
@@ -117,6 +129,14 @@ impl std::fmt::Display for ValidationIssue {
             } => write!(
                 f,
                 "pending migration {version}_{name} is out of order (latest applied {latest_applied})"
+            ),
+            Self::NameMismatch {
+                version,
+                applied_name,
+                source_name,
+            } => write!(
+                f,
+                "applied migration {version} renamed: recorded '{applied_name}', source '{source_name}'"
             ),
             Self::DirtyState { version, name } => write!(
                 f,

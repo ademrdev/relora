@@ -12,7 +12,10 @@ use std::time::{Duration, Instant};
 
 use sqlx::{PgConnection, PgPool};
 
-use crate::db::{LOCK_KEY, apply_one, ensure_table, fetch_applied, revert_one, unlock};
+use crate::db::{
+    LOCK_KEY, LockedSession, apply_one, ensure_table, fetch_applied, fetch_applied_readonly,
+    finish_locked, revert_one,
+};
 use crate::error::{Error, Result};
 use crate::migration::Migration;
 use crate::report::{
@@ -36,6 +39,9 @@ impl Migrator {
     ///
     /// Returns [`Error::DuplicateVersion`] on repeated versions.
     pub fn new(mut migrations: Vec<Migration>) -> Result<Self> {
+        for migration in &migrations {
+            migration.validate()?;
+        }
         crate::migration::sort_and_check_duplicates(&mut migrations)?;
         Ok(Self {
             migrations,
@@ -90,9 +96,11 @@ impl Migrator {
     /// migrations in the same run stay applied).
     #[tracing::instrument(skip_all)]
     pub async fn run(&self, pool: &PgPool) -> Result<RunReport> {
-        let mut conn = self.locked_connection(pool).await?;
-        let result = self.run_locked(&mut conn).await;
-        unlock(&mut conn).await;
+        let session = self.locked_connection(pool).await?;
+        let mut guard = session.guard().await;
+        let result = self.run_locked(guard.conn()).await;
+        drop(guard);
+        session.finish().await;
         result
     }
 
@@ -108,9 +116,11 @@ impl Migrator {
     /// described for [`Migrator::run`].
     #[tracing::instrument(skip_all, fields(steps))]
     pub async fn revert(&self, pool: &PgPool, steps: usize) -> Result<RevertReport> {
-        let mut conn = self.locked_connection(pool).await?;
-        let result = self.revert_locked(&mut conn, steps).await;
-        unlock(&mut conn).await;
+        let session = self.locked_connection(pool).await?;
+        let mut guard = session.guard().await;
+        let result = self.revert_locked(guard.conn(), steps).await;
+        drop(guard);
+        session.finish().await;
         result
     }
 
@@ -124,8 +134,8 @@ impl Migrator {
             .acquire()
             .await
             .map_err(|e| Error::database("acquire connection", e))?;
-        ensure_table(&mut conn).await?;
-        let applied = fetch_applied(&mut conn).await?;
+        // Read-only: never create the tracking table (audit M1).
+        let applied = fetch_applied_readonly(&mut conn).await?;
         Ok(self.status_from(applied))
     }
 
@@ -167,9 +177,11 @@ impl Migrator {
         if reason.trim().is_empty() {
             return Err(Error::RepairReasonRequired);
         }
-        let mut conn = self.locked_connection(pool).await?;
-        let result = self.repair_locked(&mut conn, version, reason).await;
-        unlock(&mut conn).await;
+        let session = self.locked_connection(pool).await?;
+        let mut guard = session.guard().await;
+        let result = self.repair_locked(guard.conn(), version, reason).await;
+        drop(guard);
+        session.finish().await;
         result
     }
 
@@ -215,7 +227,10 @@ impl Migrator {
             }
             plan.push((target, migration));
         }
-        let mut report = RevertReport::default();
+        let mut report = RevertReport {
+            requested: steps,
+            ..RevertReport::default()
+        };
         for (target, migration) in plan {
             revert_one(conn, migration).await?;
             report.reverted.push(target.clone());
@@ -234,6 +249,19 @@ impl Migrator {
         reason: &str,
     ) -> Result<Vec<RepairOutcome>> {
         let applied = fetch_applied(conn).await?;
+        // A targeted repair of an unknown version is an error, never
+        // a silent no-op (audit M7).
+        if let Some(target) = version {
+            let in_applied = applied.iter().any(|a| a.version == target);
+            let in_source = self.migrations.iter().any(|m| m.version == target);
+            if !in_applied || !in_source {
+                return Err(Error::RepairUnknownVersion { version: target });
+            }
+        }
+        // All repairs in one transaction: all or nothing.
+        let mut tx = sqlx::Acquire::begin(&mut *conn)
+            .await
+            .map_err(|e| Error::database("begin repair transaction", e))?;
         let mut outcomes = Vec::new();
         for record in &applied {
             if version.is_some_and(|v| v != record.version) {
@@ -244,32 +272,37 @@ impl Migrator {
                 continue;
             };
             let new_checksum = migration.checksum();
-            if new_checksum == record.checksum && record.success {
+            if new_checksum == record.checksum && record.success && migration.name == record.name {
                 continue;
             }
             sqlx::query(
                 "UPDATE _relora_migrations \
-                 SET checksum = $1, success = TRUE, repair_note = $2, repaired_at = now() \
-                 WHERE version = $3",
+                 SET checksum = $1, name = $2, success = TRUE, \
+                     repair_note = $3, repaired_at = now() \
+                 WHERE version = $4",
             )
             .bind(&new_checksum)
+            .bind(&migration.name)
             .bind(reason)
             .bind(record.version)
-            .execute(&mut *conn)
+            .execute(&mut *tx)
             .await
             .map_err(|e| Error::database(format!("repair migration {}", record.version), e))?;
             tracing::warn!(
                 version = record.version,
-                name = %record.name,
+                name = %migration.name,
                 "migration repaired"
             );
             outcomes.push(RepairOutcome {
                 version: record.version,
-                name: record.name.clone(),
+                name: migration.name.clone(),
                 old_checksum: record.checksum.clone(),
                 new_checksum,
             });
         }
+        tx.commit()
+            .await
+            .map_err(|e| Error::database("commit repair transaction", e))?;
         Ok(outcomes)
     }
 
@@ -292,6 +325,13 @@ impl Migrator {
                     name: record.name.clone(),
                 }),
                 Some(migration) => {
+                    if migration.name != record.name {
+                        issues.push(ValidationIssue::NameMismatch {
+                            version: record.version,
+                            applied_name: record.name.clone(),
+                            source_name: migration.name.clone(),
+                        });
+                    }
                     if migration.checksum() != record.checksum {
                         issues.push(ValidationIssue::ChecksumMismatch {
                             version: record.version,
@@ -359,31 +399,56 @@ impl Migrator {
                 ValidationIssue::DirtyState { version, name } => {
                     Error::DirtyState { version, name }
                 }
+                ValidationIssue::NameMismatch {
+                    version,
+                    applied_name,
+                    source_name,
+                } => Error::NameMismatch {
+                    version,
+                    applied_name,
+                    source_name,
+                },
             });
         }
         Ok(())
     }
 
-    async fn locked_connection(
-        &self,
-        pool: &PgPool,
-    ) -> Result<sqlx::pool::PoolConnection<sqlx::Postgres>> {
-        let mut conn = pool
+    /// Acquires a dedicated connection holding the advisory lock.
+    ///
+    /// The connection is detached from the pool: it is never returned
+    /// while possibly holding the session lock. Callers must end with
+    /// `finish_locked`; if the future is cancelled, dropping the
+    /// detached connection closes the session and Postgres releases
+    /// the lock (audit H2).
+    ///
+    /// Caveat: session advisory locks require a direct connection or
+    /// `PgBouncer` in session-pooling mode. Under `PgBouncer` transaction
+    /// pooling the lock does not reliably serialize migrators; run
+    /// migrations against a direct/session endpoint.
+    async fn locked_connection(&self, pool: &PgPool) -> Result<LockedSession> {
+        let conn = pool
             .acquire()
             .await
             .map_err(|e| Error::database("acquire connection", e))?;
-        ensure_table(&mut conn).await?;
+        let mut conn = conn.detach();
         let deadline = Instant::now() + self.options.lock_timeout;
         loop {
-            let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+            let locked: bool = match sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
                 .bind(LOCK_KEY)
-                .fetch_one(&mut *conn)
+                .fetch_one(&mut conn)
                 .await
-                .map_err(|e| Error::database("acquire advisory lock", e))?;
+            {
+                Ok(locked) => locked,
+                Err(e) => {
+                    let _ = sqlx::Connection::close(conn).await;
+                    return Err(Error::database("acquire advisory lock", e));
+                }
+            };
             if locked {
-                return Ok(conn);
+                break;
             }
             if Instant::now() >= deadline {
+                let _ = sqlx::Connection::close(conn).await;
                 return Err(Error::LockTimeout {
                     timeout_ms: u64::try_from(self.options.lock_timeout.as_millis())
                         .unwrap_or(u64::MAX),
@@ -391,5 +456,22 @@ impl Migrator {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        // Create the tracking table only under the lock, avoiding a
+        // concurrent CREATE TABLE race.
+        if let Err(error) = ensure_table(&mut conn).await {
+            finish_locked(conn).await;
+            return Err(error);
+        }
+        let backend_pid: i32 = match sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut conn)
+            .await
+        {
+            Ok(pid) => pid,
+            Err(error) => {
+                finish_locked(conn).await;
+                return Err(Error::database("read backend pid", error));
+            }
+        };
+        Ok(LockedSession::new(conn, pool.clone(), backend_pid))
     }
 }

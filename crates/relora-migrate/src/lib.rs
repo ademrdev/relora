@@ -25,7 +25,11 @@
 //!
 //! # Safety model
 //!
-//! - An advisory lock (with timeout) serializes migrators.
+//! - An advisory lock (with timeout) serializes migrators, on a
+//!   connection detached from the pool so it is never returned while
+//!   holding the lock; cancellation terminates the locked session.
+//!   Session locks require a direct connection or `PgBouncer` in
+//!   session-pooling mode — not transaction pooling.
 //! - Checksums of applied migrations are validated before anything
 //!   runs; editing an applied migration is a hard error.
 //! - One transaction per migration by default; failure rolls back

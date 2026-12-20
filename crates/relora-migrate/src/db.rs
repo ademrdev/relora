@@ -6,7 +6,7 @@
 
 use std::time::Instant;
 
-use sqlx::{Acquire, PgConnection, Row};
+use sqlx::{Acquire, Connection, PgConnection, Row};
 
 use crate::error::{Error, Result};
 use crate::migration::Migration;
@@ -25,13 +25,124 @@ const CREATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS _relora_migrations (\
     repair_note TEXT, \
     repaired_at TIMESTAMPTZ)";
 
-pub(crate) async fn unlock(conn: &mut PgConnection) {
-    let result = sqlx::query_scalar::<_, bool>("SELECT pg_advisory_unlock($1)")
+/// Releases the advisory lock; returns false if unlock failed or the
+/// lock was not held. Never logs the underlying error message, which
+/// can embed data values (audit H3).
+pub(crate) async fn unlock(conn: &mut PgConnection) -> bool {
+    match sqlx::query_scalar::<_, bool>("SELECT pg_advisory_unlock($1)")
         .bind(LOCK_KEY)
         .fetch_one(&mut *conn)
-        .await;
-    if let Err(error) = result {
-        tracing::warn!(%error, "failed to release migration advisory lock");
+        .await
+    {
+        Ok(true) => true,
+        Ok(false) => {
+            tracing::warn!("migration advisory lock was not held at unlock");
+            false
+        }
+        Err(error) => {
+            tracing::warn!(
+                detail = %crate::error::sanitized_detail(&error),
+                "failed to release migration advisory lock"
+            );
+            false
+        }
+    }
+}
+
+/// Ends a locked session: unlock, and if that fails close the
+/// connection so Postgres releases the session lock. The connection
+/// is detached from the pool (see `Migrator::locked_connection`), so
+/// it is never returned to the pool while possibly holding the lock.
+/// If the surrounding future is cancelled instead, dropping the
+/// detached connection closes the session with the same effect.
+pub(crate) async fn finish_locked(mut conn: PgConnection) {
+    if !unlock(&mut conn).await {
+        let _ = conn.close().await;
+    }
+}
+
+/// Owns the detached locked connection and guarantees cleanup.
+///
+/// Normal completion calls [`LockedSession::finish`]. If the
+/// surrounding future is cancelled/dropped instead, `Drop` spawns a
+/// cleanup task that unlocks or closes the session — dropping a
+/// `PgConnection` alone does not promptly terminate a session busy
+/// running a query, which would strand the advisory lock (audit H2).
+pub(crate) struct LockedSession {
+    conn: std::sync::Arc<tokio::sync::Mutex<Option<PgConnection>>>,
+    pool: sqlx::PgPool,
+    backend_pid: i32,
+}
+
+impl LockedSession {
+    pub(crate) fn new(conn: PgConnection, pool: sqlx::PgPool, backend_pid: i32) -> Self {
+        Self {
+            conn: std::sync::Arc::new(tokio::sync::Mutex::new(Some(conn))),
+            pool,
+            backend_pid,
+        }
+    }
+
+    /// Locks and returns a guard borrowing the connection.
+    pub(crate) async fn guard(&self) -> LockedGuard<'_> {
+        LockedGuard {
+            guard: self.conn.lock().await,
+        }
+    }
+
+    /// Unlocks (or closes) and consumes the session.
+    pub(crate) async fn finish(self) {
+        let conn = self.conn.lock().await.take();
+        if let Some(conn) = conn {
+            finish_locked(conn).await;
+        }
+    }
+}
+
+/// Guard borrowing the locked connection.
+pub(crate) struct LockedGuard<'a> {
+    guard: tokio::sync::MutexGuard<'a, Option<PgConnection>>,
+}
+
+impl LockedGuard<'_> {
+    /// The locked connection.
+    pub(crate) fn conn(&mut self) -> &mut PgConnection {
+        match self.guard.as_mut() {
+            Some(conn) => conn,
+            None => unreachable!("LockedSession used after finish"),
+        }
+    }
+}
+
+impl Drop for LockedSession {
+    fn drop(&mut self) {
+        // If finish() already took the connection there is nothing to
+        // clean. Otherwise spawn cleanup; it waits for any in-flight
+        // work guard to drop, then unlocks/closes the session.
+        let needs_cleanup = self.conn.try_lock().map_or(true, |guard| guard.is_some());
+        if !needs_cleanup {
+            return;
+        }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let conn = std::sync::Arc::clone(&self.conn);
+            let pool = self.pool.clone();
+            let backend_pid = self.backend_pid;
+            handle.spawn(async move {
+                // Terminate the backend from another connection: an
+                // unlock/close on the locked connection itself queues
+                // behind whatever statement cancellation interrupted
+                // (e.g. pg_sleep), stranding the lock. Terminating
+                // the session makes Postgres release it promptly.
+                let _ = sqlx::query_scalar::<_, bool>("SELECT pg_terminate_backend($1)")
+                    .bind(backend_pid)
+                    .fetch_one(&pool)
+                    .await;
+                let taken = conn.lock().await.take();
+                if let Some(conn) = taken {
+                    let _ = conn.close().await;
+                }
+            });
+        }
     }
 }
 
@@ -77,70 +188,109 @@ pub(crate) async fn fetch_applied(conn: &mut PgConnection) -> Result<Vec<Applied
     Ok(applied)
 }
 
+/// Reads applied migrations without creating the tracking table:
+/// a missing table means nothing has been applied (audit M1, so
+/// `status`/`validate` work for read-only database users).
+pub(crate) async fn fetch_applied_readonly(
+    conn: &mut PgConnection,
+) -> Result<Vec<AppliedMigration>> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM information_schema.tables \
+         WHERE table_schema = current_schema() \
+         AND table_name = '_relora_migrations')",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(|e| Error::database("check _relora_migrations table", e))?;
+    if exists {
+        fetch_applied(conn).await
+    } else {
+        Ok(Vec::new())
+    }
+}
+
 #[tracing::instrument(skip_all, fields(version = migration.version, name = %migration.name))]
 pub(crate) async fn apply_one(
     conn: &mut PgConnection,
     migration: &Migration,
 ) -> Result<AppliedMigration> {
     let started = Instant::now();
-    if migration.up_no_transaction() {
-        let exec = sqlx::raw_sql(sqlx::AssertSqlSafe(migration.up_sql.as_str()))
+    let record = if migration.up_no_transaction() {
+        match sqlx::raw_sql(sqlx::AssertSqlSafe(migration.up_sql.as_str()))
             .execute(&mut *conn)
-            .await;
-        let execution_ms = elapsed_ms(started);
-        match exec {
-            Ok(_) => insert_record(conn, migration, execution_ms, true).await?,
+            .await
+        {
+            Ok(_) => match insert_record(conn, migration, elapsed_ms(started), true).await {
+                Ok(record) => record,
+                Err(record_error) => {
+                    // SQL applied but unrecorded: mark dirty so later
+                    // runs stop instead of re-applying (audit M2).
+                    return Err(
+                        match insert_record(conn, migration, elapsed_ms(started), false).await {
+                            Ok(_) => record_error,
+                            Err(_) => Error::DirtyRecordFailed {
+                                version: migration.version,
+                                name: migration.name.clone(),
+                                source: Box::new(record_error),
+                            },
+                        },
+                    );
+                }
+            },
             Err(error) => {
-                // Record the dirty state so later runs stop and demand
-                // manual intervention plus repair.
-                let _ = insert_record(conn, migration, execution_ms, false).await;
-                return Err(Error::database(
-                    format!("apply migration {}", migration.id()),
-                    error,
-                ));
+                // Record dirty state; never swallow a failure to do so.
+                return Err(
+                    match insert_record(conn, migration, elapsed_ms(started), false).await {
+                        Ok(_) => {
+                            Error::database(format!("apply migration {}", migration.id()), error)
+                        }
+                        Err(dirty_error) => Error::DirtyRecordFailed {
+                            version: migration.version,
+                            name: migration.name.clone(),
+                            source: Box::new(dirty_error),
+                        },
+                    },
+                );
             }
         }
     } else {
-        let mut tx = conn
-            .begin()
+        let mut tx = Acquire::begin(&mut *conn)
             .await
             .map_err(|e| Error::database("begin migration transaction", e))?;
         sqlx::raw_sql(sqlx::AssertSqlSafe(migration.up_sql.as_str()))
             .execute(&mut *tx)
             .await
             .map_err(|e| Error::database(format!("apply migration {}", migration.id()), e))?;
-        let execution_ms = elapsed_ms(started);
-        insert_record(&mut tx, migration, execution_ms, true).await?;
+        let record = insert_record(&mut tx, migration, elapsed_ms(started), true).await?;
         tx.commit()
             .await
             .map_err(|e| Error::database("commit migration transaction", e))?;
-    }
+        record
+    };
     tracing::info!(
         version = migration.version,
         name = %migration.name,
         "migration applied"
     );
-    Ok(AppliedMigration {
-        version: migration.version,
-        name: migration.name.clone(),
-        checksum: migration.checksum(),
-        applied_at: String::new(),
-        execution_ms: Some(elapsed_ms(started)),
-        success: true,
-    })
+    Ok(record)
 }
 
 #[tracing::instrument(skip_all, fields(version = migration.version, name = %migration.name))]
 pub(crate) async fn revert_one(conn: &mut PgConnection, migration: &Migration) -> Result<()> {
     if migration.down_no_transaction() {
+        // Mark dirty BEFORE executing: if the down SQL or the record
+        // delete fails partway, the dirty record blocks later runs
+        // instead of silently retrying a half-reverted migration
+        // (audit M2). Repair marks it applied again, so the operator
+        // must restore the applied state before repairing.
+        mark_dirty(conn, migration.version).await?;
         sqlx::raw_sql(sqlx::AssertSqlSafe(migration.down_sql.as_str()))
             .execute(&mut *conn)
             .await
             .map_err(|e| Error::database(format!("revert migration {}", migration.id()), e))?;
         delete_record(conn, migration.version).await?;
     } else {
-        let mut tx = conn
-            .begin()
+        let mut tx = Acquire::begin(&mut *conn)
             .await
             .map_err(|e| Error::database("begin migration transaction", e))?;
         sqlx::raw_sql(sqlx::AssertSqlSafe(migration.down_sql.as_str()))
@@ -165,19 +315,40 @@ async fn insert_record(
     migration: &Migration,
     execution_ms: i64,
     success: bool,
-) -> Result<()> {
-    sqlx::query(
+) -> Result<AppliedMigration> {
+    let row = sqlx::query(
         "INSERT INTO _relora_migrations (version, name, checksum, execution_ms, success) \
-         VALUES ($1, $2, $3, $4, $5)",
+         VALUES ($1, $2, $3, $4, $5) \
+         RETURNING applied_at::text AS applied_at, execution_ms",
     )
     .bind(migration.version)
     .bind(&migration.name)
     .bind(migration.checksum())
     .bind(execution_ms)
     .bind(success)
-    .execute(&mut *conn)
+    .fetch_one(&mut *conn)
     .await
     .map_err(|e| Error::database("record applied migration", e))?;
+    Ok(AppliedMigration {
+        version: migration.version,
+        name: migration.name.clone(),
+        checksum: migration.checksum(),
+        applied_at: row
+            .try_get("applied_at")
+            .map_err(|e| Error::database("decode applied migration", e))?,
+        execution_ms: row
+            .try_get("execution_ms")
+            .map_err(|e| Error::database("decode applied migration", e))?,
+        success,
+    })
+}
+
+async fn mark_dirty(conn: &mut PgConnection, version: i64) -> Result<()> {
+    sqlx::query("UPDATE _relora_migrations SET success = FALSE WHERE version = $1")
+        .bind(version)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| Error::database("mark migration dirty", e))?;
     Ok(())
 }
 

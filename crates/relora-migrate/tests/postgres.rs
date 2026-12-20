@@ -352,3 +352,164 @@ async fn advisory_lock_contention_times_out() {
     drop(holder);
     assert_eq!(migrator.run(&pool).await.unwrap().applied.len(), 2);
 }
+
+const V1: i64 = 20_261_220_220_000;
+const V2: i64 = 20_261_220_220_100;
+
+#[tokio::test]
+async fn status_and_validate_do_not_create_tracking_table() {
+    let Some((pool, _guard)) = test_pool().await else {
+        return;
+    };
+    let migrator = Migrator::new(two_migrations()).unwrap();
+    let status = migrator.status(&pool).await.unwrap();
+    assert_eq!(status.applied.len(), 0);
+    assert_eq!(status.pending.len(), 2);
+    assert!(migrator.validate(&pool).await.unwrap().is_valid());
+    assert!(!table_exists(&pool, "_relora_migrations").await);
+}
+
+#[tokio::test]
+async fn error_display_never_contains_data_values() {
+    let Some((pool, _guard)) = test_pool().await else {
+        return;
+    };
+    let sentinel = "sentinel_secret_value_12345";
+    let migrator = Migrator::new(vec![migration(
+        V1,
+        "unique_email",
+        &format!(
+            "CREATE TABLE u (email TEXT UNIQUE); \
+             INSERT INTO u VALUES ('{sentinel}'); \
+             INSERT INTO u VALUES ('{sentinel}');"
+        ),
+        "DROP TABLE u;",
+    )])
+    .unwrap();
+    let error = migrator.run(&pool).await.unwrap_err();
+    let display = error.to_string();
+    assert!(
+        !display.contains(sentinel),
+        "Display leaked value: {display}"
+    );
+    assert!(
+        display.contains("23505"),
+        "Display lacks SQLSTATE: {display}"
+    );
+}
+
+#[tokio::test]
+async fn renamed_applied_migration_is_detected_and_repairable() {
+    let Some((pool, _guard)) = test_pool().await else {
+        return;
+    };
+    Migrator::new(two_migrations())
+        .unwrap()
+        .run(&pool)
+        .await
+        .unwrap();
+    let mut renamed = two_migrations();
+    renamed[0].name = "create_people".into();
+    let migrator = Migrator::new(renamed).unwrap();
+    assert!(matches!(
+        migrator.run(&pool).await,
+        Err(Error::NameMismatch { .. })
+    ));
+    let outcomes = migrator
+        .repair(&pool, Some(V1), "renamed file")
+        .await
+        .unwrap();
+    assert_eq!(outcomes.len(), 1);
+    assert!(migrator.validate(&pool).await.unwrap().is_valid());
+}
+
+#[tokio::test]
+async fn repair_unknown_version_errors() {
+    let Some((pool, _guard)) = test_pool().await else {
+        return;
+    };
+    let migrator = Migrator::new(two_migrations()).unwrap();
+    migrator.run(&pool).await.unwrap();
+    assert!(matches!(
+        migrator
+            .repair(&pool, Some(20_261_220_220_200), "nope")
+            .await,
+        Err(Error::RepairUnknownVersion { .. })
+    ));
+}
+
+#[tokio::test]
+async fn no_transaction_revert_failure_leaves_dirty_state() {
+    let Some((pool, _guard)) = test_pool().await else {
+        return;
+    };
+    let migrator = Migrator::new(vec![migration(
+        V1,
+        "create_t",
+        "CREATE TABLE t (id BIGINT);",
+        "-- relora:no-transaction\nDROP TABLE t; INSERT INTO missing VALUES (1);",
+    )])
+    .unwrap();
+    let report = migrator.run(&pool).await.unwrap();
+    assert_ne!(report.applied[0].applied_at, "");
+    assert!(migrator.revert(&pool, 1).await.is_err());
+    // Dirty record blocks further runs/reverts.
+    assert!(matches!(
+        migrator.run(&pool).await,
+        Err(Error::DirtyState { .. })
+    ));
+    let status = migrator.status(&pool).await.unwrap();
+    assert_eq!(status.applied.len(), 1);
+    assert!(!status.applied[0].success);
+}
+
+#[tokio::test]
+async fn lock_released_after_error_and_cancellation() {
+    let Some((pool, _guard)) = test_pool().await else {
+        return;
+    };
+    // Error path: failing migration must not strand the lock.
+    let failing = Migrator::new(vec![migration(
+        V1,
+        "bad",
+        "INSERT INTO missing VALUES (1);",
+        "SELECT 1;",
+    )])
+    .unwrap()
+    .with_options(MigratorOptions {
+        lock_timeout: Duration::from_secs(5),
+        ..MigratorOptions::default()
+    });
+    assert!(failing.run(&pool).await.is_err());
+    assert!(failing.run(&pool).await.is_err()); // not LockTimeout
+
+    // Cancellation path: abort a run mid-migration; a later run must
+    // acquire the lock (detached connection closes on drop).
+    let slow = Migrator::new(vec![migration(
+        V1,
+        "slow",
+        "SELECT pg_sleep(30);",
+        "SELECT 1;",
+    )])
+    .unwrap();
+    let pool2 = pool.clone();
+    let handle = tokio::spawn(async move { slow.run(&pool2).await });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    handle.abort();
+    let _ = handle.await;
+    let quick = Migrator::new(vec![migration(
+        V2,
+        "quick",
+        "CREATE TABLE quick_t (id BIGINT);",
+        "DROP TABLE quick_t;",
+    )])
+    .unwrap()
+    .with_options(MigratorOptions {
+        lock_timeout: Duration::from_secs(10),
+        ..MigratorOptions::default()
+    });
+    assert_eq!(quick.run(&pool).await.unwrap().applied.len(), 1);
+    let report = quick.revert(&pool, 5).await.unwrap();
+    assert_eq!(report.requested, 5);
+    assert_eq!(report.reverted.len(), 1);
+}
