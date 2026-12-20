@@ -5,9 +5,9 @@ plain structs, a typed query builder as the foundation, and Active Record
 convenience for simple CRUD. Models are defined once with
 `#[derive(Model)]`.
 
-> **Status: early development (Phase 0 scaffold).** The API described
-> below is the design target, not yet implemented. This release reserves
-> the crate names and workspace structure. Do not use in production.
+> **Status: early development.** Migrations (`relora-migrate` +
+> `relora-cli`) are implemented; the ORM query/CRUD API below is the
+> design target for Phase 2+. Do not use in production yet.
 
 ## Design
 
@@ -32,8 +32,8 @@ convenience for simple CRUD. Models are defined once with
 
 ## Roadmap
 
-1. Phase 0 — Scaffold (this release)
-2. Phase 1 — Migrations (`relora-migrate` + `relora-cli`)
+1. Phase 0 — Scaffold ✅
+2. Phase 1 — Migrations (`relora-migrate` + `relora-cli`) ✅
 3. Phase 2 — Core + Postgres CRUD
 4. Phase 3 — Relations and eager loading
 5. Phase 4 — Transactions polish, aggregates, joins, schema check

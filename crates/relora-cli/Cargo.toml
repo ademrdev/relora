@@ -16,3 +16,12 @@ name = "relora"
 path = "src/main.rs"
 
 [dependencies]
+relora-migrate = { version = "0.0.1", path = "../relora-migrate" }
+sqlx = { version = "0.9", default-features = false, features = [
+    "runtime-tokio",
+    "tls-rustls-ring-webpki",
+    "postgres",
+] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

@@ -1,0 +1,345 @@
+//! Integration tests against real Postgres.
+//!
+//! Gated by `RELORA_TEST_DATABASE_URL`; without it every test is a
+//! no-op pass so local `cargo test` stays green without a database.
+//! CI provides a Postgres service and sets the variable, so these run
+//! for real there. Each test isolates itself in a unique schema.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use relora_migrate::{Error, Migration, Migrator, MigratorOptions};
+use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgPool, Row};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Returns a pool scoped to a fresh unique schema, or `None` when no
+/// test database is configured.
+async fn test_pool() -> Option<PgPool> {
+    let url = std::env::var("RELORA_TEST_DATABASE_URL").ok()?;
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let schema = format!("relora_test_{}_{n}", std::process::id());
+    let admin = PgPool::connect(&url).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .after_connect(move |conn, _meta| {
+            let schema = schema.clone();
+            Box::pin(async move {
+                sqlx::query(sqlx::AssertSqlSafe(format!("SET search_path TO {schema}")))
+                    .execute(conn)
+                    .await?;
+                Ok(())
+            })
+        })
+        .connect(&url)
+        .await
+        .unwrap();
+    Some(pool)
+}
+
+fn migration(version: i64, name: &str, up: &str, down: &str) -> Migration {
+    Migration::new(version, name, up, down).unwrap()
+}
+
+fn two_migrations() -> Vec<Migration> {
+    vec![
+        migration(
+            20_261_220_220_000,
+            "create_users",
+            "CREATE TABLE users (id BIGINT PRIMARY KEY, email TEXT NOT NULL);",
+            "DROP TABLE users;",
+        ),
+        migration(
+            20_261_220_220_100,
+            "create_posts",
+            "CREATE TABLE posts (id BIGINT PRIMARY KEY, author_id BIGINT NOT NULL);",
+            "DROP TABLE posts;",
+        ),
+    ]
+}
+
+async fn table_exists(pool: &PgPool, table: &str) -> bool {
+    let row = sqlx::query(
+        "SELECT EXISTS (SELECT 1 FROM information_schema.tables \
+         WHERE table_schema = current_schema() AND table_name = $1) AS present",
+    )
+    .bind(table)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    row.get::<bool, _>("present")
+}
+
+#[tokio::test]
+async fn run_applies_pending_and_is_idempotent() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let migrator = Migrator::new(two_migrations()).unwrap();
+    let report = migrator.run(&pool).await.unwrap();
+    assert_eq!(report.applied.len(), 2);
+    assert!(table_exists(&pool, "users").await);
+    assert!(table_exists(&pool, "posts").await);
+    // Second run: nothing pending.
+    let report = migrator.run(&pool).await.unwrap();
+    assert_eq!(report.applied.len(), 0);
+    let status = migrator.status(&pool).await.unwrap();
+    assert_eq!(status.applied.len(), 2);
+    assert_eq!(status.pending.len(), 0);
+    assert!(migrator.validate(&pool).await.unwrap().is_valid());
+}
+
+#[tokio::test]
+async fn revert_undoes_in_reverse_order() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let migrator = Migrator::new(two_migrations()).unwrap();
+    migrator.run(&pool).await.unwrap();
+    let report = migrator.revert(&pool, 1).await.unwrap();
+    assert_eq!(report.reverted.len(), 1);
+    assert_eq!(report.reverted[0].name, "create_posts");
+    assert!(!table_exists(&pool, "posts").await);
+    assert!(table_exists(&pool, "users").await);
+    migrator.revert(&pool, 5).await.unwrap();
+    assert!(!table_exists(&pool, "users").await);
+    // Reverting with nothing applied is a no-op.
+    assert_eq!(migrator.revert(&pool, 1).await.unwrap().reverted.len(), 0);
+}
+
+#[tokio::test]
+async fn failed_migration_rolls_back_and_stops() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let migrator = Migrator::new(vec![
+        migration(
+            1,
+            "good",
+            "CREATE TABLE good (id BIGINT);",
+            "DROP TABLE good;",
+        ),
+        migration(
+            2,
+            "bad",
+            "CREATE TABLE bad (id BIGINT); INSERT INTO missing VALUES (1);",
+            "DROP TABLE bad;",
+        ),
+    ])
+    .unwrap();
+    assert!(migrator.run(&pool).await.is_err());
+    assert!(table_exists(&pool, "good").await);
+    // Transactional failure: partial DDL rolled back, not recorded.
+    assert!(!table_exists(&pool, "bad").await);
+    let status = migrator.status(&pool).await.unwrap();
+    assert_eq!(status.applied.len(), 1);
+    assert_eq!(status.pending.len(), 1);
+}
+
+#[tokio::test]
+async fn checksum_mismatch_blocks_and_repair_fixes() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    Migrator::new(two_migrations())
+        .unwrap()
+        .run(&pool)
+        .await
+        .unwrap();
+    let mut edited = two_migrations();
+    edited[0].up_sql = "CREATE TABLE users (id BIGINT PRIMARY KEY); -- edited".into();
+    let migrator = Migrator::new(edited).unwrap();
+    assert!(matches!(
+        migrator.run(&pool).await,
+        Err(Error::ChecksumMismatch { .. })
+    ));
+    assert!(!migrator.validate(&pool).await.unwrap().is_valid());
+    // Repair requires a reason.
+    assert!(matches!(
+        migrator.repair(&pool, None, "  ").await,
+        Err(Error::RepairReasonRequired)
+    ));
+    let outcomes = migrator
+        .repair(&pool, None, "comment-only edit")
+        .await
+        .unwrap();
+    assert_eq!(outcomes.len(), 1);
+    assert_ne!(outcomes[0].old_checksum, outcomes[0].new_checksum);
+    assert!(migrator.validate(&pool).await.unwrap().is_valid());
+    assert_eq!(migrator.run(&pool).await.unwrap().applied.len(), 0);
+}
+
+#[tokio::test]
+async fn out_of_order_pending_is_error_unless_allowed() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let later = vec![migration(
+        200,
+        "later",
+        "CREATE TABLE later_t (id BIGINT);",
+        "DROP TABLE later_t;",
+    )];
+    Migrator::new(later).unwrap().run(&pool).await.unwrap();
+    let both = vec![
+        migration(
+            100,
+            "earlier",
+            "CREATE TABLE earlier_t (id BIGINT);",
+            "DROP TABLE earlier_t;",
+        ),
+        migration(
+            200,
+            "later",
+            "CREATE TABLE later_t (id BIGINT);",
+            "DROP TABLE later_t;",
+        ),
+    ];
+    let strict = Migrator::new(both.clone()).unwrap();
+    assert!(matches!(
+        strict.run(&pool).await,
+        Err(Error::OutOfOrder { .. })
+    ));
+    let lenient = Migrator::new(both).unwrap().with_options(MigratorOptions {
+        allow_out_of_order: true,
+        ..MigratorOptions::default()
+    });
+    assert_eq!(lenient.run(&pool).await.unwrap().applied.len(), 1);
+}
+
+#[tokio::test]
+async fn irreversible_blocks_revert_before_any_change() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let migrator = Migrator::new(vec![
+        migration(
+            100,
+            "first",
+            "CREATE TABLE first_t (id BIGINT);",
+            "DROP TABLE first_t;",
+        ),
+        migration(
+            200,
+            "second",
+            "CREATE TABLE second_t (id BIGINT);",
+            "-- relora:irreversible drops production data\n",
+        ),
+    ])
+    .unwrap();
+    migrator.run(&pool).await.unwrap();
+    assert!(matches!(
+        migrator.revert(&pool, 2).await,
+        Err(Error::Irreversible { .. })
+    ));
+    // Pre-validation: nothing was reverted.
+    assert!(table_exists(&pool, "first_t").await);
+    assert!(table_exists(&pool, "second_t").await);
+}
+
+#[tokio::test]
+async fn missing_applied_is_error() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    Migrator::new(two_migrations())
+        .unwrap()
+        .run(&pool)
+        .await
+        .unwrap();
+    let shrunk = Migrator::new(vec![two_migrations().remove(0)]).unwrap();
+    assert!(matches!(
+        shrunk.run(&pool).await,
+        Err(Error::MissingApplied { .. })
+    ));
+}
+
+#[tokio::test]
+async fn no_transaction_migration_and_dirty_state() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    // CREATE INDEX CONCURRENTLY cannot run in a transaction.
+    let migrator = Migrator::new(vec![
+        migration(
+            100,
+            "create_t",
+            "CREATE TABLE t (id BIGINT);",
+            "DROP TABLE t;",
+        ),
+        migration(
+            200,
+            "index_t",
+            "-- relora:no-transaction\nCREATE INDEX CONCURRENTLY t_id_idx ON t (id);",
+            "-- relora:no-transaction\nDROP INDEX CONCURRENTLY t_id_idx;",
+        ),
+    ])
+    .unwrap();
+    assert_eq!(migrator.run(&pool).await.unwrap().applied.len(), 2);
+    migrator.revert(&pool, 2).await.unwrap();
+    assert!(!table_exists(&pool, "t").await);
+
+    // A failing no-transaction migration records dirty state.
+    let failing = Migrator::new(vec![migration(
+        100,
+        "boom",
+        "-- relora:no-transaction\nCREATE TABLE boom_t (id BIGINT); \
+         INSERT INTO missing VALUES (1);",
+        "DROP TABLE boom_t;",
+    )])
+    .unwrap();
+    assert!(failing.run(&pool).await.is_err());
+    assert!(matches!(
+        failing.run(&pool).await,
+        Err(Error::DirtyState { .. })
+    ));
+    // Operator fixes manually, then repairs.
+    sqlx::query("DROP TABLE boom_t")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let outcomes = failing
+        .repair(&pool, Some(100), "dropped partial table manually")
+        .await
+        .unwrap();
+    assert_eq!(outcomes.len(), 1);
+}
+
+#[tokio::test]
+async fn advisory_lock_contention_times_out() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    // Hold the lock on a separate connection.
+    let mut holder = pool.acquire().await.unwrap();
+    let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+        .bind(0x5245_4c4f_5241_0001_i64)
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+    assert!(locked);
+    let migrator = Migrator::new(two_migrations())
+        .unwrap()
+        .with_options(MigratorOptions {
+            lock_timeout: Duration::from_millis(300),
+            ..MigratorOptions::default()
+        });
+    assert!(matches!(
+        migrator.run(&pool).await,
+        Err(Error::LockTimeout { .. })
+    ));
+    sqlx::query_scalar::<_, bool>("SELECT pg_advisory_unlock($1)")
+        .bind(0x5245_4c4f_5241_0001_i64)
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+    drop(holder);
+    assert_eq!(migrator.run(&pool).await.unwrap().applied.len(), 2);
+}

@@ -6,9 +6,8 @@
 //!
 //! # Status
 //!
-//! Early development (Phase 0 scaffold). The public API described in the
-//! project design is not yet implemented; this release reserves the crate
-//! name and workspace structure. Do not use in production.
+//! Early development. Migrations (`relora_migrate`) are implemented;
+//! the ORM query/CRUD API arrives in Phase 2. Do not use in production.
 //!
 //! # MSRV
 //!
@@ -20,6 +19,11 @@ pub use relora_macros::Model;
 /// Core types re-exported from `relora-core`.
 pub mod core {
     pub use relora_core::*;
+}
+
+/// Migration runner re-exported from `relora-migrate`.
+pub mod migrate {
+    pub use relora_migrate::*;
 }
 
 /// Postgres driver re-export (enabled by the default `postgres` feature).

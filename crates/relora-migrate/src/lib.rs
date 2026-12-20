@@ -1,14 +1,67 @@
-//! Versioned SQL migration runner with checksum validation, advisory
-//! locking, and transactional execution.
+//! Versioned SQL migration runner for Postgres: checksum validation,
+//! advisory locking, and transactional execution.
 //!
-//! # Status
+//! Migrations are paired SQL files named
+//! `<version>_<name>.up.sql` / `<version>_<name>.down.sql` with a UTC
+//! timestamp version. The down file is required, or must contain an
+//! explicit `-- relora:irreversible <reason>` marker. Either file may
+//! opt out of transactional execution with `-- relora:no-transaction`
+//! (for example `CREATE INDEX CONCURRENTLY`).
 //!
-//! Early development (Phase 0 scaffold). The public API is not yet
-//! implemented; this crate currently reserves the name and structure.
+//! # Example
+//!
+//! ```no_run
+//! use std::path::Path;
+//!
+//! use relora_migrate::Migrator;
+//!
+//! # async fn run(pool: &sqlx::PgPool) -> Result<(), relora_migrate::Error> {
+//! let migrator = Migrator::from_dir(Path::new("./migrations"))?;
+//! let report = migrator.run(pool).await?;
+//! println!("applied {} migration(s)", report.applied.len());
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Safety model
+//!
+//! - An advisory lock (with timeout) serializes migrators.
+//! - Checksums of applied migrations are validated before anything
+//!   runs; editing an applied migration is a hard error.
+//! - One transaction per migration by default; failure rolls back
+//!   that migration and stops the run.
+//! - Out-of-order pending migrations are an error unless explicitly
+//!   allowed.
+//! - Applied migrations missing from the source are an error.
+//! - Repair requires an explicit reason and records it.
 //!
 //! # MSRV
 //!
 //! Rust 1.100 (latest stable policy).
+
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
+mod db;
+mod error;
+mod migration;
+mod migrator;
+mod report;
+mod source;
+
+pub use error::{Error, Result};
+pub use migration::{
+    Direction, Migration, ParsedFileName, checksum, has_no_transaction_marker, irreversible_reason,
+    parse_file_name, validate_name,
+};
+pub use migrator::Migrator;
+pub use report::{
+    AppliedMigration, MigratorOptions, RepairOutcome, RevertReport, RunReport, Status,
+    ValidationIssue, ValidationReport,
+};
+pub use source::{
+    EmbeddedMigration, current_version, load_embedded, load_filesystem, new_migration_paths,
+    version_from_unix_seconds,
+};
 
 /// Crate version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

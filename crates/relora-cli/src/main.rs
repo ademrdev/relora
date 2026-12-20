@@ -1,39 +1,54 @@
 //! `relora` command-line interface.
 //!
-//! Phase 0 scaffold: handles `--help` and `--version` only. Migration
-//! commands (`migrate new/run/revert/status/validate/repair`) arrive in
-//! Phase 1.
+//! Migration commands over the `relora-migrate` library:
+//! `migrate new/run/revert/status/validate/repair`.
+
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
+mod args;
+mod commands;
 
 use std::env;
 use std::process::ExitCode;
 
-const HELP: &str = "relora — Relora ORM command-line interface
-
-USAGE:
-    relora <COMMAND>
-
-COMMANDS:
-    migrate    Manage SQL migrations (Phase 1, not yet implemented)
-
-OPTIONS:
-    -h, --help       Print help
-    -V, --version    Print version
-";
+use args::ParseOutcome;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        None | Some("-h" | "--help") => {
-            print!("{HELP}");
-            ExitCode::SUCCESS
+    let argv: Vec<String> = env::args().skip(1).collect();
+    let command = match args::parse(&argv) {
+        ParseOutcome::Command(command) => command,
+        ParseOutcome::Print(text) => {
+            print!("{text}");
+            return ExitCode::SUCCESS;
         }
-        Some("-V" | "--version") => {
-            println!("relora {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
+        ParseOutcome::Error(message) => {
+            eprintln!("error: {message}\n\n{}", args::HELP);
+            return ExitCode::FAILURE;
         }
-        Some(other) => {
-            eprintln!("error: unrecognized command '{other}'\n\n{HELP}");
+    };
+    init_tracing();
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("error: failed to start async runtime: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(commands::execute(command)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("error: {message}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Installs a tracing subscriber honoring `RUST_LOG` (default `info`).
+fn init_tracing() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 }
