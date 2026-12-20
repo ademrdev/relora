@@ -126,13 +126,13 @@ async fn failed_migration_rolls_back_and_stops() {
     };
     let migrator = Migrator::new(vec![
         migration(
-            1,
+            20_261_220_220_000,
             "good",
             "CREATE TABLE good (id BIGINT);",
             "DROP TABLE good;",
         ),
         migration(
-            2,
+            20_261_220_220_100,
             "bad",
             "CREATE TABLE bad (id BIGINT); INSERT INTO missing VALUES (1);",
             "DROP TABLE bad;",
@@ -187,7 +187,7 @@ async fn out_of_order_pending_is_error_unless_allowed() {
         return;
     };
     let later = vec![migration(
-        200,
+        20_261_220_220_100,
         "later",
         "CREATE TABLE later_t (id BIGINT);",
         "DROP TABLE later_t;",
@@ -195,13 +195,13 @@ async fn out_of_order_pending_is_error_unless_allowed() {
     Migrator::new(later).unwrap().run(&pool).await.unwrap();
     let both = vec![
         migration(
-            100,
+            20_261_220_220_000,
             "earlier",
             "CREATE TABLE earlier_t (id BIGINT);",
             "DROP TABLE earlier_t;",
         ),
         migration(
-            200,
+            20_261_220_220_100,
             "later",
             "CREATE TABLE later_t (id BIGINT);",
             "DROP TABLE later_t;",
@@ -226,13 +226,13 @@ async fn irreversible_blocks_revert_before_any_change() {
     };
     let migrator = Migrator::new(vec![
         migration(
-            100,
+            20_261_220_220_000,
             "first",
             "CREATE TABLE first_t (id BIGINT);",
             "DROP TABLE first_t;",
         ),
         migration(
-            200,
+            20_261_220_220_100,
             "second",
             "CREATE TABLE second_t (id BIGINT);",
             "-- relora:irreversible drops production data\n",
@@ -274,13 +274,13 @@ async fn no_transaction_migration_and_dirty_state() {
     // CREATE INDEX CONCURRENTLY cannot run in a transaction.
     let migrator = Migrator::new(vec![
         migration(
-            100,
+            20_261_220_220_000,
             "create_t",
             "CREATE TABLE t (id BIGINT);",
             "DROP TABLE t;",
         ),
         migration(
-            200,
+            20_261_220_220_100,
             "index_t",
             "-- relora:no-transaction\nCREATE INDEX CONCURRENTLY t_id_idx ON t (id);",
             "-- relora:no-transaction\nDROP INDEX CONCURRENTLY t_id_idx;",
@@ -293,7 +293,7 @@ async fn no_transaction_migration_and_dirty_state() {
 
     // A failing no-transaction migration records dirty state.
     let failing = Migrator::new(vec![migration(
-        100,
+        20_261_220_220_000,
         "boom",
         "-- relora:no-transaction\nCREATE TABLE boom_t (id BIGINT); \
          INSERT INTO missing VALUES (1);",
@@ -311,7 +311,11 @@ async fn no_transaction_migration_and_dirty_state() {
         .await
         .unwrap();
     let outcomes = failing
-        .repair(&pool, Some(100), "dropped partial table manually")
+        .repair(
+            &pool,
+            Some(20_261_220_220_000),
+            "dropped partial table manually",
+        )
         .await
         .unwrap();
     assert_eq!(outcomes.len(), 1);

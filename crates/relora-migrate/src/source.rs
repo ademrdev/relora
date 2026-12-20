@@ -180,23 +180,23 @@ mod tests {
     fn embedded_loading_sorts_and_validates() {
         let migrations = load_embedded(&[
             EmbeddedMigration {
-                version: 2,
+                version: 20_261_220_220_100,
                 name: "b",
                 up_sql: "",
                 down_sql: "",
             },
             EmbeddedMigration {
-                version: 1,
+                version: 20_261_220_220_000,
                 name: "a",
                 up_sql: "",
                 down_sql: "",
             },
         ])
         .unwrap();
-        assert_eq!(migrations[0].version, 1);
+        assert_eq!(migrations[0].version, 20_261_220_220_000);
         assert!(
             load_embedded(&[EmbeddedMigration {
-                version: 1,
+                version: 20_261_220_220_000,
                 name: "Bad Name",
                 up_sql: "",
                 down_sql: "",

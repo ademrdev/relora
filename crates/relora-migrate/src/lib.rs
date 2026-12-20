@@ -48,10 +48,10 @@ mod migrator;
 mod report;
 mod source;
 
-pub use error::{Error, Result};
+pub use error::{Error, Result, sanitized_detail};
 pub use migration::{
     Direction, Migration, ParsedFileName, checksum, has_no_transaction_marker, irreversible_reason,
-    parse_file_name, validate_name,
+    parse_file_name, parse_irreversible_marker, validate_name, validate_version,
 };
 pub use migrator::Migrator;
 pub use report::{

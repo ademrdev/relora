@@ -129,10 +129,14 @@ fn new_migration(dir: &Path, name: &str) -> Result<(), String> {
         ));
     }
     let up = format!("-- Migration: {name}\n-- Write forward SQL here.\n");
+    // NOTE: the template must not contain the literal irreversible
+    // marker, or every scaffolded migration would be born irreversible
+    // (audit H1). The marker is spelled with spaces around the colon.
     let down = format!(
         "-- Revert: {name}\n\
-         -- Write reverse SQL here, or replace with:\n\
-         -- relora:irreversible <reason>\n"
+         -- Write reverse SQL here, or replace this file with a single\n\
+         -- marker line: relora : irreversible <reason> (remove the\n\
+         -- spaces around the colon and prefix it with two dashes).\n"
     );
     std::fs::write(&up_path, up).map_err(|e| format!("cannot write {}: {e}", up_path.display()))?;
     std::fs::write(&down_path, down)
@@ -140,4 +144,34 @@ fn new_migration(dir: &Path, name: &str) -> Result<(), String> {
     println!("created {}", up_path.display());
     println!("created {}", down_path.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// H1 regression: a scaffolded migration must not be irreversible,
+    /// and after writing real down SQL it loads as revertible.
+    #[test]
+    fn scaffolded_migration_is_not_irreversible() {
+        let dir = std::env::temp_dir().join(format!("relora-cli-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        new_migration(&dir, "create_users").unwrap();
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(entries.len(), 2);
+        let down_path = entries
+            .iter()
+            .find(|p| p.to_string_lossy().ends_with(".down.sql"))
+            .unwrap();
+        let template = std::fs::read_to_string(down_path).unwrap();
+        assert_eq!(relora_migrate::irreversible_reason(&template), None);
+        // User writes real down SQL (keeping template comments).
+        std::fs::write(down_path, format!("{template}DROP TABLE users;\n")).unwrap();
+        let migrator = relora_migrate::Migrator::from_dir(&dir).unwrap();
+        assert_eq!(migrator.migrations()[0].irreversible_reason(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

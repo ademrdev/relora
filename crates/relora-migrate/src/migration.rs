@@ -54,6 +54,7 @@ pub fn parse_file_name(file_name: &str) -> Result<ParsedFileName> {
         return Err(invalid());
     }
     let version: i64 = version_str.parse().map_err(|_| invalid())?;
+    validate_version(version).map_err(|_| invalid())?;
     validate_name(name)?;
     Ok(ParsedFileName {
         version,
@@ -84,24 +85,109 @@ pub fn validate_name(name: &str) -> Result<()> {
     }
 }
 
+/// Validates a timestamp version: exactly `YYYYMMDDHHMMSS` with a real
+/// calendar date (leap years honored) and time of day.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidVersion`] for anything else, including
+/// 14-digit values with impossible fields such as month 99.
+pub fn validate_version(version: i64) -> Result<()> {
+    let invalid = || Error::InvalidVersion { version };
+    if !(10_000_000_000_000..=99_999_999_999_999).contains(&version) {
+        return Err(invalid());
+    }
+    let second = version % 100;
+    let minute = (version / 100) % 100;
+    let hour = (version / 10_000) % 100;
+    let day = (version / 1_000_000) % 100;
+    let month = (version / 100_000_000) % 100;
+    let year = version / 10_000_000_000;
+    if hour > 23 || minute > 59 || second > 59 || !(1..=12).contains(&month) {
+        return Err(invalid());
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return Err(invalid()),
+    };
+    if day < 1 || day > days_in_month {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 /// Returns the irreversible reason if the down SQL carries the marker.
 ///
 /// The marker is a line of the form `-- relora:irreversible <reason>`.
 /// A marker without a reason yields `"no reason given"`.
 #[must_use]
 pub fn irreversible_reason(down_sql: &str) -> Option<String> {
+    parse_irreversible_marker(down_sql).ok().flatten()
+}
+
+/// Parses the irreversible marker strictly.
+///
+/// The marker line must be exactly `-- relora:irreversible` optionally
+/// followed by whitespace and a reason (so `-- relora:irreversiblefoo`
+/// does not match), and every other line must be blank or a comment:
+/// a marker mixed with executable SQL is an error, not a migration
+/// that silently never reverts.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidIrreversibleMarker`] when a marker-like line
+/// is malformed or combined with executable SQL. Version/name in the
+/// error are filled by the caller via [`Migration::validate`]; here
+/// they are zero/empty placeholders replaced before surfacing.
+pub fn parse_irreversible_marker(down_sql: &str) -> Result<Option<String>> {
+    let mut reason: Option<String> = None;
     for line in down_sql.lines() {
         let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
         if let Some(rest) = trimmed.strip_prefix("-- relora:irreversible") {
-            let reason = rest.trim();
-            return Some(if reason.is_empty() {
+            if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                return Err(marker_error());
+            }
+            if reason.is_some() {
+                return Err(marker_error());
+            }
+            let text = rest.trim();
+            reason = Some(if text.is_empty() {
                 "no reason given".to_owned()
             } else {
-                reason.to_owned()
+                text.to_owned()
             });
+        } else if trimmed.starts_with("--") {
+            // Ordinary comment: allowed alongside the marker.
+            continue;
+        } else if reason.is_some() {
+            return Err(marker_error());
+        }
+        // Executable SQL before any marker: keep scanning so a later
+        // marker mixed with SQL is still rejected below.
+        else if down_sql
+            .lines()
+            .any(|l| l.trim().starts_with("-- relora:irreversible"))
+        {
+            return Err(marker_error());
+        } else {
+            return Ok(None);
         }
     }
-    None
+    Ok(reason)
+}
+
+fn marker_error() -> Error {
+    Error::InvalidIrreversibleMarker {
+        version: 0,
+        name: String::new(),
+    }
 }
 
 /// Whether the SQL carries the `-- relora:no-transaction` marker.
@@ -143,25 +229,48 @@ pub struct Migration {
 }
 
 impl Migration {
-    /// Creates a migration from its parts, validating the name.
+    /// Creates a migration from its parts, validating version, name,
+    /// and the irreversible marker.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidName`] if `name` is not a valid slug.
+    /// Returns [`Error::InvalidVersion`], [`Error::InvalidName`], or
+    /// [`Error::InvalidIrreversibleMarker`].
     pub fn new(
         version: i64,
         name: impl Into<String>,
         up_sql: impl Into<String>,
         down_sql: impl Into<String>,
     ) -> Result<Self> {
-        let name = name.into();
-        validate_name(&name)?;
-        Ok(Self {
+        let migration = Self {
             version,
-            name,
+            name: name.into(),
             up_sql: up_sql.into(),
             down_sql: down_sql.into(),
-        })
+        };
+        migration.validate()?;
+        Ok(migration)
+    }
+
+    /// Validates version, name, and irreversible marker. Called by
+    /// [`Migration::new`] and again by the migrator, since fields are
+    /// public and a struct literal could bypass construction checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidVersion`], [`Error::InvalidName`], or
+    /// [`Error::InvalidIrreversibleMarker`] with this migration's
+    /// version and name filled in.
+    pub fn validate(&self) -> Result<()> {
+        validate_version(self.version)?;
+        validate_name(&self.name)?;
+        parse_irreversible_marker(&self.down_sql).map_err(|_| {
+            Error::InvalidIrreversibleMarker {
+                version: self.version,
+                name: self.name.clone(),
+            }
+        })?;
+        Ok(())
     }
 
     /// Checksum of the paired SQL; see [`checksum`].
@@ -277,15 +386,65 @@ mod tests {
     }
 
     #[test]
+    fn validates_timestamp_versions() {
+        assert!(validate_version(20_261_220_220_000).is_ok());
+        assert!(validate_version(20_240_229_235_959).is_ok()); // leap day
+        for bad in [
+            1,
+            -20_261_220_220_000,
+            20_261_320_220_000, // month 13
+            20_261_220_240_000, // hour 24
+            20_230_229_120_000, // Feb 29 non-leap
+            20_260_231_120_000, // Feb 31
+            20_261_220_220_060, // second 60
+        ] {
+            assert!(validate_version(bad).is_err(), "expected error for {bad}");
+        }
+        assert!(parse_file_name("20261301220000_bad_month.up.sql").is_err());
+        assert!(Migration::new(1, "a", "", "").is_err());
+    }
+
+    #[test]
+    fn irreversible_marker_is_strict() {
+        // Prefix lookalike is not a marker and is invalid.
+        assert!(parse_irreversible_marker("-- relora:irreversiblefoo\n").is_err());
+        // Marker mixed with executable SQL is invalid, either order.
+        assert!(parse_irreversible_marker("-- relora:irreversible x\nDROP TABLE a;").is_err());
+        assert!(parse_irreversible_marker("DROP TABLE a;\n-- relora:irreversible x").is_err());
+        // Marker with only comments/blank lines is valid.
+        assert_eq!(
+            parse_irreversible_marker("-- note\n\n-- relora:irreversible drops data\n").unwrap(),
+            Some("drops data".to_owned())
+        );
+        // Plain SQL and comment-only files are not irreversible.
+        assert_eq!(parse_irreversible_marker("DROP TABLE a;").unwrap(), None);
+        assert_eq!(
+            parse_irreversible_marker("-- just a comment\n").unwrap(),
+            None
+        );
+        // Template wording must not trigger the parser (H1 regression).
+        assert_eq!(
+            parse_irreversible_marker(
+                "-- Write reverse SQL here, or replace this file with a single\n\
+                 -- marker line: relora : irreversible <reason> (no spaces)\n"
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    #[test]
     fn duplicate_versions_rejected_after_sort() {
         let mut migrations = vec![
-            Migration::new(2, "b", "", "").unwrap(),
-            Migration::new(1, "a", "", "").unwrap(),
-            Migration::new(2, "c", "", "").unwrap(),
+            Migration::new(20_261_220_220_100, "b", "", "").unwrap(),
+            Migration::new(20_261_220_220_000, "a", "", "").unwrap(),
+            Migration::new(20_261_220_220_100, "c", "", "").unwrap(),
         ];
         assert!(matches!(
             sort_and_check_duplicates(&mut migrations),
-            Err(Error::DuplicateVersion { version: 2 })
+            Err(Error::DuplicateVersion {
+                version: 20_261_220_220_100
+            })
         ));
     }
 }
