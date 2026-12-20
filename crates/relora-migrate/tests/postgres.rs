@@ -16,9 +16,14 @@ use sqlx::{PgPool, Row};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Serializes integration tests: they share one database and the
+/// runner's global advisory lock, so parallel tests would contend.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Returns a pool scoped to a fresh unique schema, or `None` when no
 /// test database is configured.
-async fn test_pool() -> Option<PgPool> {
+async fn test_pool() -> Option<(PgPool, tokio::sync::MutexGuard<'static, ()>)> {
+    let guard = SERIAL.lock().await;
     let url = std::env::var("RELORA_TEST_DATABASE_URL").ok()?;
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
     let schema = format!("relora_test_{}_{n}", std::process::id());
@@ -41,7 +46,7 @@ async fn test_pool() -> Option<PgPool> {
         .connect(&url)
         .await
         .unwrap();
-    Some(pool)
+    Some((pool, guard))
 }
 
 fn migration(version: i64, name: &str, up: &str, down: &str) -> Migration {
@@ -79,7 +84,7 @@ async fn table_exists(pool: &PgPool, table: &str) -> bool {
 
 #[tokio::test]
 async fn run_applies_pending_and_is_idempotent() {
-    let Some(pool) = test_pool().await else {
+    let Some((pool, _guard)) = test_pool().await else {
         return;
     };
     let migrator = Migrator::new(two_migrations()).unwrap();
@@ -98,7 +103,7 @@ async fn run_applies_pending_and_is_idempotent() {
 
 #[tokio::test]
 async fn revert_undoes_in_reverse_order() {
-    let Some(pool) = test_pool().await else {
+    let Some((pool, _guard)) = test_pool().await else {
         return;
     };
     let migrator = Migrator::new(two_migrations()).unwrap();
@@ -116,7 +121,7 @@ async fn revert_undoes_in_reverse_order() {
 
 #[tokio::test]
 async fn failed_migration_rolls_back_and_stops() {
-    let Some(pool) = test_pool().await else {
+    let Some((pool, _guard)) = test_pool().await else {
         return;
     };
     let migrator = Migrator::new(vec![
@@ -145,7 +150,7 @@ async fn failed_migration_rolls_back_and_stops() {
 
 #[tokio::test]
 async fn checksum_mismatch_blocks_and_repair_fixes() {
-    let Some(pool) = test_pool().await else {
+    let Some((pool, _guard)) = test_pool().await else {
         return;
     };
     Migrator::new(two_migrations())
@@ -178,7 +183,7 @@ async fn checksum_mismatch_blocks_and_repair_fixes() {
 
 #[tokio::test]
 async fn out_of_order_pending_is_error_unless_allowed() {
-    let Some(pool) = test_pool().await else {
+    let Some((pool, _guard)) = test_pool().await else {
         return;
     };
     let later = vec![migration(
@@ -216,7 +221,7 @@ async fn out_of_order_pending_is_error_unless_allowed() {
 
 #[tokio::test]
 async fn irreversible_blocks_revert_before_any_change() {
-    let Some(pool) = test_pool().await else {
+    let Some((pool, _guard)) = test_pool().await else {
         return;
     };
     let migrator = Migrator::new(vec![
@@ -246,7 +251,7 @@ async fn irreversible_blocks_revert_before_any_change() {
 
 #[tokio::test]
 async fn missing_applied_is_error() {
-    let Some(pool) = test_pool().await else {
+    let Some((pool, _guard)) = test_pool().await else {
         return;
     };
     Migrator::new(two_migrations())
@@ -263,7 +268,7 @@ async fn missing_applied_is_error() {
 
 #[tokio::test]
 async fn no_transaction_migration_and_dirty_state() {
-    let Some(pool) = test_pool().await else {
+    let Some((pool, _guard)) = test_pool().await else {
         return;
     };
     // CREATE INDEX CONCURRENTLY cannot run in a transaction.
@@ -301,7 +306,7 @@ async fn no_transaction_migration_and_dirty_state() {
         Err(Error::DirtyState { .. })
     ));
     // Operator fixes manually, then repairs.
-    sqlx::query("DROP TABLE boom_t")
+    sqlx::query("DROP TABLE IF EXISTS boom_t")
         .execute(&pool)
         .await
         .unwrap();
@@ -314,7 +319,7 @@ async fn no_transaction_migration_and_dirty_state() {
 
 #[tokio::test]
 async fn advisory_lock_contention_times_out() {
-    let Some(pool) = test_pool().await else {
+    let Some((pool, _guard)) = test_pool().await else {
         return;
     };
     // Hold the lock on a separate connection.
