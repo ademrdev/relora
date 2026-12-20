@@ -69,3 +69,29 @@ pub use source::{
 
 /// Crate version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Embeds paired migration files from a directory at compile time,
+/// returning `&[EmbeddedMigration]` for [`Migrator::embedded`].
+///
+/// The path is relative to your crate's manifest directory. Pairing
+/// is validated at compile time; contents embed via `include_str!`.
+/// Adding a brand-new file may require touching a Rust source file
+/// for Cargo to re-run the macro.
+///
+/// ```ignore
+/// let migrator = relora_migrate::Migrator::embedded(
+///     relora_migrate::migrations!("./migrations"),
+/// )?;
+/// ```
+#[macro_export]
+macro_rules! migrations {
+    ($dir:literal) => {
+        $crate::macros::migrations!($dir, ::relora_migrate)
+    };
+}
+
+/// Proc-macro re-exports used by [`migrations!`].
+#[doc(hidden)]
+pub mod macros {
+    pub use relora_macros::migrations;
+}

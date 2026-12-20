@@ -129,8 +129,22 @@ fn parse_migrate(rest: &[String]) -> ParseOutcome {
     let mut steps: usize = 1;
     let mut reason: Option<String> = None;
     let mut version: Option<i64> = None;
-    let mut iter = rest[1..].iter();
+    // Expand --flag=value into --flag value.
+    let expanded: Vec<String> = rest[1..]
+        .iter()
+        .flat_map(|arg| match arg.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => {
+                vec![flag.to_owned(), value.to_owned()]
+            }
+            _ => vec![arg.clone()],
+        })
+        .collect();
+    let mut seen: Vec<&str> = Vec::new();
+    let mut iter = expanded.iter();
     while let Some(arg) = iter.next() {
+        if arg.starts_with("--") {
+            seen.push(arg.as_str());
+        }
         match arg.as_str() {
             "--dir" => match iter.next() {
                 Some(value) => args.dir = PathBuf::from(value),
@@ -165,6 +179,9 @@ fn parse_migrate(rest: &[String]) -> ParseOutcome {
             value => positional.push(value.to_owned()),
         }
     }
+    if let Some(error) = validate_flags(sub, &seen) {
+        return ParseOutcome::Error(error);
+    }
     match sub {
         "new" => match positional.as_slice() {
             [name] => ParseOutcome::Command(Command::New {
@@ -191,6 +208,22 @@ fn parse_migrate(rest: &[String]) -> ParseOutcome {
         },
         other => ParseOutcome::Error(format!("unrecognized migrate subcommand '{other}'")),
     }
+}
+
+/// Rejects flags that do not apply to the subcommand.
+fn validate_flags(sub: &str, seen: &[&str]) -> Option<String> {
+    let allowed: &[&str] = match sub {
+        "new" => &["--dir"],
+        "run" | "revert" | "validate" => {
+            &["--dir", "--database-url", "--allow-out-of-order", "--steps"]
+        }
+        "status" => &["--dir", "--database-url"],
+        "repair" => &["--dir", "--database-url", "--reason", "--version"],
+        _ => &[],
+    };
+    seen.iter()
+        .find(|flag| !allowed.contains(flag) || (**flag == "--steps" && sub != "revert"))
+        .map(|flag| format!("option '{flag}' does not apply to migrate {sub}"))
 }
 
 #[cfg(test)]
@@ -235,6 +268,15 @@ mod tests {
     }
 
     #[test]
+    fn parses_flag_equals_value() {
+        let outcome = parse(&argv(&["migrate", "revert", "--steps=3"]));
+        assert!(matches!(
+            outcome,
+            ParseOutcome::Command(Command::Revert { steps: 3, .. })
+        ));
+    }
+
+    #[test]
     fn repair_requires_reason() {
         assert!(matches!(
             parse(&argv(&["migrate", "repair"])),
@@ -256,6 +298,9 @@ mod tests {
             vec!["migrate", "run", "extra"],
             vec!["migrate", "revert", "--steps", "0"],
             vec!["migrate", "run", "--nope"],
+            vec!["migrate", "status", "--steps", "2"],
+            vec!["migrate", "new", "x", "--database-url", "postgres://x"],
+            vec!["migrate", "run", "--reason", "x"],
         ] {
             assert!(
                 matches!(parse(&argv(&bad)), ParseOutcome::Error(_)),

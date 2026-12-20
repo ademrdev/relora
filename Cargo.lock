@@ -842,6 +842,7 @@ version = "0.0.1"
 name = "relora-migrate"
 version = "0.0.1"
 dependencies = [
+ "relora-macros",
  "sha2 0.10.9",
  "sqlx",
  "thiserror",

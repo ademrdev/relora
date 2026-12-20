@@ -36,6 +36,13 @@ pub async fn execute(command: Command) -> Result<(), String> {
             for reverted in &report.reverted {
                 println!("reverted {}_{}", reverted.version, reverted.name);
             }
+            if report.reverted.len() < report.requested {
+                println!(
+                    "note: requested {} step(s), only {} applied migration(s) existed",
+                    report.requested,
+                    report.reverted.len()
+                );
+            }
             Ok(())
         }
         Command::Status { args } => {

@@ -26,6 +26,21 @@ pub mod migrate {
     pub use relora_migrate::*;
 }
 
+/// Embeds paired migration files from a directory at compile time.
+/// See `relora_migrate::migrations!`.
+#[macro_export]
+macro_rules! migrations {
+    ($dir:literal) => {
+        $crate::macros::migrations!($dir, ::relora::migrate)
+    };
+}
+
+/// Proc-macro re-exports used by [`migrations!`].
+#[doc(hidden)]
+pub mod macros {
+    pub use relora_macros::migrations;
+}
+
 /// Postgres driver re-export (enabled by the default `postgres` feature).
 #[cfg(feature = "postgres")]
 pub mod postgres {

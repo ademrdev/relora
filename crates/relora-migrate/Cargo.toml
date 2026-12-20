@@ -12,6 +12,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+relora-macros = { version = "0.0.1", path = "../relora-macros" }
 sha2 = "0.10"
 sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",
