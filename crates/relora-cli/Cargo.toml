@@ -1,0 +1,18 @@
+[package]
+name = "relora-cli"
+description = "Command-line interface for Relora migrations."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "relora"
+path = "src/main.rs"
+
+[dependencies]

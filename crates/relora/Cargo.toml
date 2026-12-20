@@ -1,0 +1,23 @@
+[package]
+name = "relora"
+description = "Relora: an async-first Rust ORM for Postgres. Thin, SQL-shaped, type-safe."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords = ["orm", "postgres", "sqlx", "async", "database"]
+categories = ["database"]
+
+[lints]
+workspace = true
+
+[features]
+default = ["postgres"]
+postgres = ["dep:relora-postgres"]
+
+[dependencies]
+relora-core = { version = "0.0.1", path = "../relora-core" }
+relora-macros = { version = "0.0.1", path = "../relora-macros" }
+relora-postgres = { version = "0.0.1", path = "../relora-postgres", optional = true }
