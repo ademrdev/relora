@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Audit 1/3 fixes: scaffolded migrations are no longer born
+  irreversible; advisory lock cannot leak on error/cancellation
+  (detached connection, session termination on drop; `PgBouncer`
+  transaction pooling caveat documented); error Display sanitized
+  (SQLSTATE/constraint only, never data values); `status`/`validate`
+  are read-only; symmetric dirty state for no-transaction apply and
+  revert; renamed applied migrations detected; strict timestamp
+  version and irreversible-marker validation; repair errors on
+  unknown versions and is transactional; `migrations!` compile-time
+  embedding macro; CLI per-subcommand flag validation.
+
 ### Added
 
 - Phase 1 migrations: `relora-migrate` library (timestamp paired
