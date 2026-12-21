@@ -33,6 +33,10 @@ relora-migrate = { version = "0.1.0", path = "../relora-migrate", default-featur
 relora-postgres = { version = "0.1.0", path = "../relora-postgres", optional = true }
 relora-sqlite = { version = "0.1.0", path = "../relora-sqlite", optional = true }
 
+[[example]]
+name = "sqlite_quickstart"
+required-features = ["sqlite"]
+
 [dev-dependencies]
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

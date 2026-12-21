@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and design discussion
+    url: https://github.com/ademrdev/relora/discussions
+    about: Ask questions and discuss design before filing an issue
+  - name: Security vulnerability (private)
+    url: https://github.com/ademrdev/relora/security/advisories/new
+    about: Report vulnerabilities privately — never in public issues

@@ -1,0 +1,38 @@
+name: Bug report
+description: Report a bug in Relora
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Security issues must NOT be filed here —
+        see SECURITY.md for private reporting.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Relora version, backend + database version, Rust version
+      placeholder: "relora 0.1.0, Postgres 17, rustc 1.100.1"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Smallest code/schema that shows the problem
+      render: rust
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the full error message if any (values are redacted by design)
+    validations:
+      required: true

@@ -1,36 +1,143 @@
 # Relora
 
-An async-first Rust ORM for Postgres and SQLite. Thin, SQL-shaped, and type-safe:
-plain structs, a typed query builder as the foundation, and Active Record
-convenience for simple CRUD. Models are defined once with
-`#[derive(Model)]`.
+[![crates.io](https://img.shields.io/crates/v/relora.svg)](https://crates.io/crates/relora)
+[![docs.rs](https://docs.rs/relora/badge.svg)](https://docs.rs/relora)
+[![CI](https://github.com/ademrdev/relora/actions/workflows/ci.yml/badge.svg)](https://github.com/ademrdev/relora/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/crates/l/relora.svg)](#license)
+[![MSRV](https://img.shields.io/badge/MSRV-1.100-blue.svg)](#msrv)
 
-> **Status: 0.1.0, early development.** Phases 0-5 are implemented:
-> migrations (`relora-migrate` + `relora-cli`); model derive,
-> typed query builder (pagination, locking), Active Record with
-> soft-delete and optimistic locking, bulk insert/upsert,
-> Postgres driver, and `relora-test` (Phase 2); relation
-> declarations, lazy accessors, and batched `include` eager
-> loading including nested includes (Phase 3); and transaction
-> retry/timeout polish, typed aggregates with
-> `group_by`/`HAVING`, typed inner/left joins, schema-drift
-> checking (`relora check`), and streaming fetch (Phase 4); and
-> the SQLite backend with migrations and test support (Phase 5;
-> see below). Deferred items are listed under
-> [Deferred](#deferred). Do not use in production yet.
+**An async-first Rust ORM for Postgres and SQLite.** Thin, SQL-shaped, and
+type-safe: plain structs, a typed query builder as the foundation, and
+Active Record convenience for simple CRUD. Models are defined once with
+`#[derive(Model)]` — no identity map, no dirty tracking, no lazy-loading
+proxies, no schema sync.
+
+> **Status: 0.1.0, early development.** The full feature set below is
+> implemented and tested against real Postgres and SQLite, but Relora has
+> no production track record yet and the API may change before 1.0.
+> Evaluate it for new projects; do not bet a critical system on it yet.
+> Deferred items are listed honestly under [Deferred](#deferred).
+
+## Why Relora?
+
+- **SQL-shaped and predictable.** The builder generates the SQL you would
+  write, with bound parameters; `to_sql()` shows it (Postgres dialect;
+  `to_sql_for(Dialect::Sqlite)` for SQLite). No hidden queries:
+  relations load only when you call a lazy accessor or `include` them
+  (batched, one `IN` query per relation per level — never N+1).
+- **Plain structs.** One struct = one table. Generated `NewUser` /
+  `UpdateUser` types make insert and partial-update shapes type-safe
+  (absent vs `NULL` vs value), with optimistic locking via a `version`
+  column and opt-in soft-delete with automatic filtering.
+- **Migrations first.** Timestamp-versioned paired `.up.sql` / `.down.sql`
+  files, checksum validation, locking, transactional execution, library +
+  CLI (`relora migrate …`), and `relora check` schema-drift detection.
+  No model-diff generation, no `CREATE TABLE` magic.
+- **Real-database testing.** `relora-test` gives per-test schema isolation,
+  automatic migrations, factories, and query-count assertions against a
+  real database. There is deliberately no mock database.
+- **Honest errors.** Typed error enum; database error display never leaks
+  parameter or row values.
+
+### How it compares
+
+| | Relora | Diesel | SeaORM |
+| --- | --- | --- | --- |
+| Async | Async-first (Tokio, on sqlx) | Sync core; async via diesel-async | Async (on sqlx) |
+| Model style | Plain structs, derive once | Schema DSL + structs | Entities/ActiveModel, relations as fields (2.0) |
+| Query style | Typed builder + Active Record | Typed DSL, strongest compile-time checks | Builder + Active Record |
+| Schema source of truth | SQL migrations you write | SQL migrations + generated schema | Entity-first sync / migrations |
+| Backends | Postgres, SQLite (MySQL deferred, see below) | Postgres, MySQL, SQLite | Postgres, MySQL, SQLite |
+| Maturity | **0.1.0, new — no production track record** | Mature, widely deployed | Mature, large community |
+
+Choose Diesel or SeaORM today if you need MySQL, a large ecosystem, or a
+battle-tested track record. Choose Relora if you want a thin async ORM
+whose SQL you can predict, plain structs, and strict SQL migrations —
+and you are comfortable being an early adopter.
 
 ## Install
 
 ```toml
 [dependencies]
-relora = "0.1"
+relora = "0.1"            # Postgres (default)
 # SQLite only:
 # relora = { version = "0.1", default-features = false, features = ["sqlite"] }
+# Both backends:
+# relora = { version = "0.1", features = ["sqlite"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
 CLI: `cargo install relora-cli --version 0.1.0`
 
-## Example
+## Quickstart (SQLite, no server)
+
+A runnable version of this lives in
+[`crates/relora/examples/sqlite_quickstart.rs`](crates/relora/examples/sqlite_quickstart.rs):
+`cargo run -p relora --features sqlite --example sqlite_quickstart`
+
+```rust
+use relora::{AssertSqlSafe, Model};
+
+#[derive(Model, Debug)]
+#[relora(table = "users")]
+#[relora(has_many(name = "posts", target = Post, foreign_key = "author_id"))]
+pub struct User {
+    #[relora(primary_key, generated)]
+    pub id: i64,
+    #[relora(unique)]
+    pub email: String,
+    pub age: i32,
+}
+
+#[derive(Model, Debug)]
+#[relora(table = "posts")]
+pub struct Post {
+    #[relora(primary_key, generated)]
+    pub id: i64,
+    pub author_id: i64,
+    pub title: String,
+}
+
+#[tokio::main]
+async fn main() -> relora::Result<()> {
+    let db = relora::sqlite::Database::in_memory().await?;
+    db.raw_execute(AssertSqlSafe(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, \
+         email TEXT NOT NULL UNIQUE, age INTEGER NOT NULL)"), vec![]).await?;
+    db.raw_execute(AssertSqlSafe(
+        "CREATE TABLE posts (id INTEGER PRIMARY KEY, \
+         author_id INTEGER NOT NULL, title TEXT NOT NULL)"), vec![]).await?;
+
+    let ada = User::insert(&db, NewUser {
+        email: "ada@example.com".to_owned(), age: 36,
+    }).await?;
+    Post::insert(&db, NewPost {
+        author_id: ada.id,
+        title: "Notes on the Analytical Engine".to_owned(),
+    }).await?;
+
+    // Typed builder + batched eager loading (no N+1). Calling an
+    // accessor that was not included is a compile error.
+    let adults = User::query()
+        .filter(User::AGE.ge(18))
+        .order_by(User::EMAIL.asc())
+        .include(User::POSTS)
+        .fetch_all(&db)
+        .await?;
+    for user in &adults {
+        println!("{} has {} post(s)", user.email, user.posts().len());
+    }
+    Ok(())
+}
+```
+
+In a real project you would create tables with migrations instead of raw
+DDL (see below); raw SQL always requires an explicit `AssertSqlSafe`.
+
+## Quickstart (Postgres)
+
+The same models work unchanged; only the connection differs. Tables
+must already exist — create them with [migrations](#migrations) first:
 
 ```rust
 use relora::{Database, Model};
@@ -48,13 +155,10 @@ pub struct User {
 async fn run() -> relora::Result<()> {
     let db = Database::connect("postgres://localhost/app").await?;
 
-    // Insert (generated `NewUser`; generated/managed columns omitted):
     let ada = User::insert(&db, NewUser {
-        email: "ada@example.com".to_owned(),
-        age: 36,
+        email: "ada@example.com".to_owned(), age: 36,
     }).await?;
 
-    // Typed query builder + generated unique finder:
     let adults = User::query()
         .filter(User::AGE.ge(18))
         .order_by(User::EMAIL.asc())
@@ -67,13 +171,62 @@ async fn run() -> relora::Result<()> {
     // Transaction: commits on `Ok`, rolls back on `Err`.
     db.transaction(async |tx| {
         User::insert(tx, NewUser {
-            email: "grace@example.com".to_owned(),
-            age: 85,
+            email: "grace@example.com".to_owned(), age: 85,
         }).await?;
         Ok(())
     }).await
 }
 ```
+
+## Migrations
+
+```sh
+relora migrate new create_users        # paired .up.sql / .down.sql
+relora migrate run   --database-url "$DATABASE_URL"
+relora migrate status
+relora migrate revert --steps 1
+relora migrate validate
+relora check --manifest schema-manifest.json   # schema-drift check (Postgres)
+```
+
+Down migrations are required (or an explicit
+`-- relora:irreversible <reason>` marker), applied migrations are
+checksum-validated, execution is transactional and lock-protected, and
+out-of-order or missing applied migrations are hard errors. Embed
+migrations in your binary with `relora::migrations!("./migrations")` or
+load them from a directory with the `Migrator` API.
+
+## Feature matrix
+
+| Feature | Postgres | SQLite |
+| --- | --- | --- |
+| Typed builder, Active Record, bulk insert/upsert | ✅ | ✅ |
+| Relations, lazy accessors, nested `include` | ✅ | ✅ |
+| Aggregates + `group_by`/`HAVING`, joins, streaming | ✅ | ✅ |
+| Transactions, savepoints | ✅ (+ retry/timeout) | ✅ (immediate mode) |
+| Row locking (`FOR UPDATE`, `SKIP LOCKED`) | ✅ | ❌ explicit error |
+| Migrations + CLI | ✅ | ✅ |
+| Schema-drift check (`relora check`) | ✅ | ❌ not yet |
+| Native arrays | ✅ | ❌ unsupported |
+| UUID / JSON types | ✅ native | TEXT-encoded |
+| Test support (`relora-test`) | ✅ schema isolation | ✅ in-memory/temp-file |
+
+MySQL was evaluated and deliberately deferred: no `RETURNING`,
+non-targeted upsert conflicts, no partial unique indexes, and
+non-transactional DDL. See [Backends](#backends) for details.
+
+## Crates
+
+| Crate | Purpose |
+| --- | --- |
+| [`relora`](https://crates.io/crates/relora) | Facade: derive, builder, Active Record, backends |
+| [`relora-core`](https://crates.io/crates/relora-core) | Metadata, SQL generation, errors (no driver) |
+| [`relora-macros`](https://crates.io/crates/relora-macros) | `#[derive(Model)]`, `migrations!` |
+| [`relora-postgres`](https://crates.io/crates/relora-postgres) | Postgres driver on sqlx |
+| [`relora-sqlite`](https://crates.io/crates/relora-sqlite) | SQLite driver on sqlx |
+| [`relora-migrate`](https://crates.io/crates/relora-migrate) | Migration runner library |
+| [`relora-cli`](https://crates.io/crates/relora-cli) | `relora` CLI binary |
+| [`relora-test`](https://crates.io/crates/relora-test) | Real-database test support |
 
 ## Relations
 
@@ -537,6 +690,13 @@ isolation, and the same recording executor.
 ## MSRV
 
 Rust 1.100 (latest stable policy).
+
+## Contributing
+
+Issues, discussions, and pull requests are welcome — see
+[CONTRIBUTING.md](CONTRIBUTING.md), [SUPPORT.md](SUPPORT.md), and our
+[Code of Conduct](CODE_OF_CONDUCT.md). Security reports go through the
+private process in [SECURITY.md](SECURITY.md), never public issues.
 
 ## License
 
