@@ -12,7 +12,7 @@ Active Record convenience for simple CRUD. Models are defined once with
 `#[derive(Model)]` — no identity map, no dirty tracking, no lazy-loading
 proxies, no schema sync.
 
-> **Status: 0.1.0, early development.** The full feature set below is
+> **Status: 0.1.1, early development.** The full feature set below is
 > implemented and tested against real Postgres and SQLite, but Relora has
 > no production track record yet and the API may change before 1.0.
 > Evaluate it for new projects; do not bet a critical system on it yet.
@@ -48,7 +48,7 @@ proxies, no schema sync.
 | Query style | Typed builder + Active Record | Typed DSL, strongest compile-time checks | Builder + Active Record |
 | Schema source of truth | SQL migrations you write | SQL migrations + generated schema | Entity-first sync / migrations |
 | Backends | Postgres, SQLite (MySQL deferred, see below) | Postgres, MySQL, SQLite | Postgres, MySQL, SQLite |
-| Maturity | **0.1.0, new — no production track record** | Mature, widely deployed | Mature, large community |
+| Maturity | **0.1.1, new — no production track record** | Mature, widely deployed | Mature, large community |
 
 Choose Diesel or SeaORM today if you need MySQL, a large ecosystem, or a
 battle-tested track record. Choose Relora if you want a thin async ORM
@@ -67,7 +67,7 @@ relora = "0.1"            # Postgres (default)
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-CLI: `cargo install relora-cli --version 0.1.0`
+CLI: `cargo install relora-cli --version 0.1.1`
 
 ## Quickstart (SQLite, no server)
 
@@ -548,9 +548,15 @@ format without rustls approximately 2.4–4.4x slower,
 Diesel 2.4–2.7x slower;
 SeaORM's dense `#[sea_orm::model]` format rebuilds slower still)
 and comparable single-row/bulk CRUD latency on Postgres, but the
-slowest eager loading (~2x diesel-async) and filtered list, and
-slower clean builds than Diesel. Full methodology, tables, and
-raw data: [BENCHMARKS.md](https://github.com/ademrdev/relora/blob/main/BENCHMARKS.md).
+slowest eager loading and filtered list, and slower clean builds
+than Diesel. Eager loading was ~2x diesel-async originally;
+after an optimization pass, a same-day re-run (competitors
+re-measured in the same sessions, but very wide round spreads
+and a different recorded host, so absolutes are not comparable
+across sessions) observed ~1.4x diesel-async and roughly
+SeaORM's level, still slowest by median — consistent with a
+narrower gap, by an amount that noisy data cannot pin down. Full methodology, tables, and raw data:
+[BENCHMARKS.md](https://github.com/ademrdev/relora/blob/main/BENCHMARKS.md).
 
 ## Deferred
 

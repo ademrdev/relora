@@ -20,7 +20,7 @@ workspace = true
 
 [dependencies]
 jiff = { version = "1", default-features = false, features = ["std"] }
-relora-core = { version = "0.1.0", path = "../relora-core" }
+relora-core = { version = "0.1.1", path = "../relora-core" }
 serde_json = "1"
 sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",
@@ -37,7 +37,7 @@ sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",
     "sqlite-bundled",
 ] }
-relora-macros = { version = "0.1.0", path = "../relora-macros" }
+relora-macros = { version = "0.1.1", path = "../relora-macros" }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 uuid = { version = "1", features = ["std"] }

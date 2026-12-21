@@ -12,7 +12,7 @@ Active Record convenience for simple CRUD. Models are defined once with
 `#[derive(Model)]` — no identity map, no dirty tracking, no lazy-loading
 proxies, no schema sync.
 
-> **Status: 0.1.0, early development.** The full feature set below is
+> **Status: 0.1.1, early development.** The full feature set below is
 > implemented and tested against real Postgres and SQLite, but Relora has
 > no production track record yet and the API may change before 1.0.
 > Evaluate it for new projects; do not bet a critical system on it yet.
@@ -48,7 +48,7 @@ proxies, no schema sync.
 | Query style | Typed builder + Active Record | Typed DSL, strongest compile-time checks | Builder + Active Record |
 | Schema source of truth | SQL migrations you write | SQL migrations + generated schema | Entity-first sync / migrations |
 | Backends | Postgres, SQLite (MySQL deferred, see below) | Postgres, MySQL, SQLite | Postgres, MySQL, SQLite |
-| Maturity | **0.1.0, new — no production track record** | Mature, widely deployed | Mature, large community |
+| Maturity | **0.1.1, new — no production track record** | Mature, widely deployed | Mature, large community |
 
 Choose Diesel or SeaORM today if you need MySQL, a large ecosystem, or a
 battle-tested track record. Choose Relora if you want a thin async ORM
@@ -67,7 +67,7 @@ relora = "0.1"            # Postgres (default)
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-CLI: `cargo install relora-cli --version 0.1.0`
+CLI: `cargo install relora-cli --version 0.1.1`
 
 ## Quickstart (SQLite, no server)
 

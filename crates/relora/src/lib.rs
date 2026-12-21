@@ -67,7 +67,7 @@
 //!
 //! # Status
 //!
-//! Version 0.1.0, early development. Implemented: migrations; the model
+//! Version 0.1.1, early development. Implemented: migrations; the model
 //! derive; the typed query builder (filters, locking, offset
 //! and keyset pagination); Active Record CRUD with soft-delete
 //! and optimistic locking; bulk insert/upsert; the Postgres

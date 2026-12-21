@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-21
+
 ### Changed
 
 - Eager-loading (`include`) and model-fetch performance:
@@ -36,7 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repository/community polish: README overhaul with comparison and
   quickstarts, CONTRIBUTING/SECURITY/SUPPORT/Code of Conduct, issue
   and PR templates, Dependabot, CodeQL, runnable SQLite example.
-  (Documentation only; crates.io READMEs update with the next release.)
+  (Documentation; crates.io READMEs updated in this release.)
+- Benchmarks: `BENCHMARKS.md` with reproducible harness and raw
+  data comparing Relora, SeaORM, Diesel, and raw sqlx.
+- Dependencies updated: `syn` 3, `sha2` 0.11, `actions/checkout` 7.
 
 ## [0.1.0] - 2026-12-21
 

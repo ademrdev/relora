@@ -12,7 +12,7 @@ body:
     attributes:
       label: Versions
       description: Relora version, backend + database version, Rust version
-      placeholder: "relora 0.1.0, Postgres 17, rustc 1.100.1"
+      placeholder: "relora 0.1.1, Postgres 17, rustc 1.100.1"
     validations:
       required: true
   - type: textarea

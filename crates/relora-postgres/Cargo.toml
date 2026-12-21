@@ -20,7 +20,7 @@ workspace = true
 
 [dependencies]
 jiff = { version = "1", default-features = false, features = ["std"] }
-relora-core = { version = "0.1.0", path = "../relora-core" }
+relora-core = { version = "0.1.1", path = "../relora-core" }
 serde_json = "1"
 sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",

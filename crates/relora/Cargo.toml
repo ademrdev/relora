@@ -27,11 +27,11 @@ postgres = ["dep:relora-postgres", "relora-migrate/postgres"]
 sqlite = ["dep:relora-sqlite", "relora-migrate/sqlite"]
 
 [dependencies]
-relora-core = { version = "0.1.0", path = "../relora-core" }
-relora-macros = { version = "0.1.0", path = "../relora-macros" }
-relora-migrate = { version = "0.1.0", path = "../relora-migrate", default-features = false }
-relora-postgres = { version = "0.1.0", path = "../relora-postgres", optional = true }
-relora-sqlite = { version = "0.1.0", path = "../relora-sqlite", optional = true }
+relora-core = { version = "0.1.1", path = "../relora-core" }
+relora-macros = { version = "0.1.1", path = "../relora-macros" }
+relora-migrate = { version = "0.1.1", path = "../relora-migrate", default-features = false }
+relora-postgres = { version = "0.1.1", path = "../relora-postgres", optional = true }
+relora-sqlite = { version = "0.1.1", path = "../relora-sqlite", optional = true }
 
 [[example]]
 name = "sqlite_quickstart"
