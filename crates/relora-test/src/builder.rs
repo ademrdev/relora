@@ -1,5 +1,5 @@
 //! [`TestDbBuilder`]: configuration and setup entry points for
-//! [`TestDb`](crate::TestDb).
+//! `TestDb`.
 
 use std::str::FromStr as _;
 

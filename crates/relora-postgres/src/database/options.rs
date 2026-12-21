@@ -13,13 +13,14 @@ pub struct DatabaseOptions {
     /// Minimum idle connections kept open. Default 0.
     pub min_connections: u32,
     /// How long to wait for a connection before
-    /// [`Error::PoolTimeout`]. Default 30s.
+    /// [`Error::PoolTimeout`]. Default 30s. Must be positive
+    /// and at most 24 hours.
     pub acquire_timeout: Duration,
     /// Close connections idle longer than this. Default 10 minutes;
-    /// `None` disables.
+    /// `None` disables. When set, positive and at most 24 hours.
     pub idle_timeout: Option<Duration>,
     /// Close connections older than this. Default 30 minutes;
-    /// `None` disables.
+    /// `None` disables. When set, positive and at most 24 hours.
     pub max_lifetime: Option<Duration>,
     /// Ping connections before handing them out. Default `true`.
     pub test_before_acquire: bool,
@@ -76,6 +77,22 @@ impl DatabaseOptions {
             return Err(Error::invalid_config(
                 "max_lifetime must be positive when set",
             ));
+        }
+        // Pool timeouts are bounded at 24 hours: beyond that a
+        // wait is indistinguishable from a hang, and unbounded
+        // durations overflow internal conversions. (The
+        // statement timeout has its own i32-millisecond bound
+        // in `statement_timeout_ms`.)
+        for (name, timeout) in [
+            ("acquire_timeout", Some(self.acquire_timeout)),
+            ("idle_timeout", self.idle_timeout),
+            ("max_lifetime", self.max_lifetime),
+        ] {
+            if timeout.is_some_and(|timeout| timeout > Duration::from_hours(24)) {
+                return Err(Error::invalid_config(format!(
+                    "{name} must be at most 24 hours"
+                )));
+            }
         }
         if let Some(timeout) = self.statement_timeout {
             statement_timeout_ms(timeout)?;
@@ -150,6 +167,14 @@ mod tests {
                 statement_timeout: Some(Duration::from_millis(
                     u64::from(i32::MAX.cast_unsigned()) + 1,
                 )),
+                ..DatabaseOptions::default()
+            },
+            DatabaseOptions {
+                acquire_timeout: Duration::MAX,
+                ..DatabaseOptions::default()
+            },
+            DatabaseOptions {
+                idle_timeout: Some(Duration::from_hours(25)),
                 ..DatabaseOptions::default()
             },
         ] {

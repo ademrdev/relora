@@ -15,13 +15,18 @@
 //!
 //! use relora_migrate::Migrator;
 //!
-//! # async fn run(pool: &sqlx::PgPool) -> Result<(), relora_migrate::Error> {
+//! # fn load() -> Result<Migrator, relora_migrate::Error> {
 //! let migrator = Migrator::from_dir(Path::new("./migrations"))?;
-//! let report = migrator.run(pool).await?;
-//! println!("applied {} migration(s)", report.applied.len());
-//! # Ok(())
+//! # Ok(migrator)
 //! # }
 //! ```
+//!
+//! Then `migrator.run(&pg_pool).await` on Postgres
+//! (`postgres` feature) or `migrator.run_sqlite(&sqlite_pool).await`
+//! on SQLite (`sqlite` feature). Both features are on by
+//! default; a SQLite-only build
+//! (`--no-default-features --features sqlite`) compiles no
+//! Postgres driver, and vice versa.
 //!
 //! # Safety model
 //!
@@ -45,9 +50,11 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+#[cfg(feature = "postgres")]
 mod db;
 mod error;
 mod error_debug;
+#[cfg(feature = "postgres")]
 mod lock;
 mod markers;
 mod migration;
@@ -55,6 +62,9 @@ mod migrator;
 mod naming;
 mod report;
 mod source;
+/// SQLite migration execution (`sqlite` feature).
+#[cfg(feature = "sqlite")]
+pub mod sqlite;
 
 pub use error::{Error, Result, sanitized_detail};
 pub use migration::{

@@ -2,20 +2,27 @@
 //! Record, and bulk layers.
 //!
 //! Unlike [`crate::sql`], which exposes the simple public builders,
-//! these helpers support expression assignments (`NOW()`,
-//! `version = version + 1`, `EXCLUDED.col`), row locking, multi-row
-//! inserts, and upserts. All values are bound as `$n` parameters;
+//! these helpers support expression assignments (`NOW()` on
+//! Postgres, a bound client timestamp on SQLite,
+//! `version = version + 1`, `EXCLUDED.col`), row locking
+//! (Postgres only), multi-row inserts, and upserts. All values
+//! are bound parameters in the executor's [`Dialect`];
 //! identifiers are validated against model metadata and quoted.
 
 use std::fmt::Write as _;
 
 use crate::condition::{Condition, Order};
+use crate::dialect::Dialect;
 use crate::error::{Error, Result};
 use crate::executor::Executor;
 use crate::meta::TableMeta;
 use crate::model::Model;
 use crate::sql::{column_list, quote_ident};
 use crate::value::Value;
+
+mod insert;
+
+pub(crate) use insert::{ConflictAction, insert_many_sql, upsert_sql};
 
 /// One `SET` assignment in an `UPDATE` / `DO UPDATE`.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +67,21 @@ pub(crate) struct Lock {
     pub(crate) skip_locked: bool,
     /// Append `NOWAIT`.
     pub(crate) no_wait: bool,
+    /// Who asked for the lock; see [`LockOrigin`].
+    pub(crate) origin: LockOrigin,
+}
+
+/// Origin of a [`Lock`]. An internal existence-check lock
+/// (Active Record save/upsert fallback) renders as nothing on
+/// dialects without row locking — the check is still correct
+/// under SQLite's database write lock / statement atomicity —
+/// while a user-requested lock is an explicit error there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LockOrigin {
+    /// Requested through the query builder (`for_update` etc.).
+    User,
+    /// Relora-internal existence check.
+    Internal,
 }
 
 impl Lock {
@@ -69,7 +91,26 @@ impl Lock {
     ///
     /// Returns [`Error::InvalidQuery`] when both `SKIP LOCKED` and
     /// `NOWAIT` are set; Postgres accepts only one.
-    pub(crate) fn to_sql(self) -> Result<String> {
+    /// Renders the locking clause for `dialect` (empty string for
+    /// an internal lock on a dialect without row locking).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidQuery`] for conflicting flags, or
+    /// for a user-requested lock on SQLite, which has no row
+    /// locking: silently dropping `for_update` would break the
+    /// caller's concurrency assumptions, so it fails loudly.
+    /// Use a `BEGIN IMMEDIATE` transaction
+    /// (`TxMode::Immediate`) for write exclusion there.
+    pub(crate) fn to_sql_for(self, dialect: Dialect) -> Result<String> {
+        if dialect == Dialect::Sqlite {
+            if self.origin == LockOrigin::Internal {
+                return Ok(String::new());
+            }
+            return Err(Error::invalid_query(
+                "row locking (for_update/for_share/skip_locked/no_wait) is not supported on sqlite:                  sqlite locks the whole database for writers; use an immediate transaction instead",
+            ));
+        }
         if self.skip_locked && self.no_wait {
             return Err(Error::invalid_query(
                 "skip_locked and no_wait cannot be combined",
@@ -187,15 +228,25 @@ pub(crate) struct SelectSpec<'a> {
 /// Returns [`Error::InvalidQuery`] for invalid identifiers, unknown
 /// columns, an overflowing limit/offset, or conflicting lock flags.
 pub(crate) fn select_locked_sql(
+    dialect: Dialect,
     table: &TableMeta,
     spec: &SelectSpec<'_>,
 ) -> Result<(String, Vec<Value>)> {
     validate_query_columns(table, spec.conditions, spec.order)?;
-    let (mut sql, params) =
-        crate::sql::select_sql(table, spec.conditions, spec.order, spec.limit, spec.offset)?;
+    let (mut sql, params) = crate::sql::select_sql_for(
+        dialect,
+        table,
+        spec.conditions,
+        spec.order,
+        spec.limit,
+        spec.offset,
+    )?;
     if let Some(lock) = spec.lock {
-        sql.push(' ');
-        sql.push_str(&lock.to_sql()?);
+        let clause = lock.to_sql_for(dialect)?;
+        if !clause.is_empty() {
+            sql.push(' ');
+            sql.push_str(&clause);
+        }
     }
     Ok((sql, params))
 }
@@ -207,13 +258,14 @@ pub(crate) fn select_locked_sql(
 /// Returns [`Error::InvalidQuery`] for invalid identifiers or
 /// unknown columns.
 pub(crate) fn count_sql(
+    dialect: Dialect,
     table: &TableMeta,
     conditions: &[Condition],
 ) -> Result<(String, Vec<Value>)> {
     validate_query_columns(table, conditions, &[])?;
     let mut params = Vec::new();
     let mut sql = format!("SELECT COUNT(*) FROM {}", quote_ident(table.name)?);
-    let filters = Condition::write_all(conditions, &mut params)?;
+    let filters = Condition::write_all_for(dialect, conditions, &mut params)?;
     if !filters.is_empty() {
         sql.push_str(" WHERE ");
         sql.push_str(&filters);
@@ -229,19 +281,21 @@ pub(crate) fn count_sql(
 /// Returns [`Error::InvalidQuery`] for invalid identifiers or
 /// unknown columns.
 pub(crate) fn exists_sql(
+    dialect: Dialect,
     table: &TableMeta,
     conditions: &[Condition],
 ) -> Result<(String, Vec<Value>)> {
     validate_query_columns(table, conditions, &[])?;
     let mut params = Vec::new();
     let mut sql = format!("SELECT 1 FROM {}", quote_ident(table.name)?);
-    let filters = Condition::write_all(conditions, &mut params)?;
+    let filters = Condition::write_all_for(dialect, conditions, &mut params)?;
     if !filters.is_empty() {
         sql.push_str(" WHERE ");
         sql.push_str(&filters);
     }
     params.push(Value::I64(1));
-    let _ = write!(sql, " LIMIT ${}", params.len());
+    sql.push_str(" LIMIT ");
+    dialect.write_placeholder(&mut sql, params.len());
     Ok((sql, params))
 }
 
@@ -254,6 +308,7 @@ pub(crate) fn exists_sql(
 /// for duplicate or unknown assignment columns, or for invalid
 /// identifiers.
 pub(crate) fn update_assignments_sql(
+    dialect: Dialect,
     table: &TableMeta,
     assignments: &[Assignment],
     conditions: &[Condition],
@@ -265,8 +320,8 @@ pub(crate) fn update_assignments_sql(
     validate_query_columns(table, conditions, &[])?;
     let mut params: Vec<Value> = Vec::new();
     let mut sql = format!("UPDATE {} SET ", quote_ident(table.name)?);
-    write_assignments(&mut sql, &mut params, table, assignments)?;
-    let filters = Condition::write_all(conditions, &mut params)?;
+    write_assignments(dialect, &mut sql, &mut params, table, assignments)?;
+    let filters = Condition::write_all_for(dialect, conditions, &mut params)?;
     if !filters.is_empty() {
         sql.push_str(" WHERE ");
         sql.push_str(&filters);
@@ -280,12 +335,17 @@ pub(crate) fn update_assignments_sql(
 
 /// Renders a comma-separated assignment list, appending bound
 /// parameters in order. Rejects duplicate and unknown columns.
-fn write_assignments(
+pub(super) fn write_assignments(
+    dialect: Dialect,
     sql: &mut String,
     params: &mut Vec<Value>,
     table: &TableMeta,
     assignments: &[Assignment],
 ) -> Result<()> {
+    // One client timestamp per statement on SQLite (no NOW()):
+    // every managed bump in the statement stamps the same
+    // instant, like Postgres' transaction_timestamp NOW().
+    let mut now: Option<Value> = None;
     for (i, assignment) in assignments.iter().enumerate() {
         let name = assignment.column();
         check_column(table, name)?;
@@ -301,9 +361,18 @@ fn write_assignments(
         match assignment {
             Assignment::Param(_, value) => {
                 params.push(value.clone());
-                let _ = write!(sql, " = ${}", params.len());
+                sql.push_str(" = ");
+                dialect.write_placeholder(sql, params.len());
             }
-            Assignment::Now(_) => sql.push_str(" = NOW()"),
+            Assignment::Now(_) => match dialect {
+                Dialect::Postgres => sql.push_str(" = NOW()"),
+                Dialect::Sqlite => {
+                    let stamp = now.get_or_insert_with(|| Value::Timestamp(jiff::Timestamp::now()));
+                    params.push(stamp.clone());
+                    sql.push_str(" = ");
+                    dialect.write_placeholder(sql, params.len());
+                }
+            },
             Assignment::Increment(_) => {
                 // Qualify the RHS with the table name: in an
                 // upsert's DO UPDATE, a bare column reference is
@@ -330,131 +399,6 @@ fn write_assignments(
         }
     }
     Ok(())
-}
-
-/// Builds a multi-row `INSERT` with `RETURNING <all columns>`.
-///
-/// Rows may omit different defaulted columns: the column list is
-/// the union (in metadata order) and omitted cells render as the
-/// `DEFAULT` keyword, so each row's database defaults still apply.
-/// At least one row with at least one column is required; callers
-/// handle the all-defaults case separately.
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidQuery`] for no rows, an empty column
-/// union, or unknown/duplicate columns within a row.
-pub(crate) fn insert_many_sql(
-    table: &TableMeta,
-    rows: &[Vec<(&'static str, Value)>],
-) -> Result<(String, Vec<Value>)> {
-    if rows.is_empty() {
-        return Err(Error::invalid_query("insert_many has no rows"));
-    }
-    for row in rows {
-        for (i, (name, _)) in row.iter().enumerate() {
-            check_column(table, name)?;
-            if row[..i].iter().any(|(seen, _)| seen == name) {
-                return Err(Error::invalid_query(format!(
-                    "duplicate column {name} in assignment list"
-                )));
-            }
-        }
-    }
-    let columns: Vec<&'static str> = table
-        .columns
-        .iter()
-        .map(|column| column.name)
-        .filter(|name| rows.iter().any(|row| row.iter().any(|(n, _)| n == name)))
-        .collect();
-    if columns.is_empty() {
-        return Err(Error::invalid_query(
-            "insert_many rows have no columns to insert",
-        ));
-    }
-    let mut sql = format!("INSERT INTO {} (", quote_ident(table.name)?);
-    for (i, name) in columns.iter().enumerate() {
-        if i > 0 {
-            sql.push_str(", ");
-        }
-        sql.push_str(&quote_ident(name)?);
-    }
-    sql.push_str(") VALUES ");
-    let mut params: Vec<Value> = Vec::new();
-    for (r, row) in rows.iter().enumerate() {
-        if r > 0 {
-            sql.push_str(", ");
-        }
-        sql.push('(');
-        for (i, name) in columns.iter().enumerate() {
-            if i > 0 {
-                sql.push_str(", ");
-            }
-            match row.iter().find(|(n, _)| n == name) {
-                Some((_, value)) => {
-                    params.push(value.clone());
-                    let _ = write!(sql, "${}", params.len());
-                }
-                None => sql.push_str("DEFAULT"),
-            }
-        }
-        sql.push(')');
-    }
-    sql.push_str(" RETURNING ");
-    sql.push_str(&column_list(table)?);
-    Ok((sql, params))
-}
-
-/// Conflict action for [`upsert_sql`].
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum ConflictAction {
-    /// `DO NOTHING`.
-    DoNothing,
-    /// `DO UPDATE SET <assignments>`.
-    DoUpdate(Vec<Assignment>),
-}
-
-/// Builds an `INSERT ... ON CONFLICT (<column>) [WHERE
-/// <soft-delete> IS NULL] DO ... RETURNING <all columns>` upsert.
-///
-/// When the model is soft-deletable, the conflict target carries
-/// the partial-index predicate `WHERE "deleted_at" IS NULL`, so a
-/// trashed row never blocks re-inserting the same unique value.
-/// The schema must have a matching partial unique index.
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidQuery`] for unknown columns, an empty
-/// `DO UPDATE` assignment list, or invalid identifiers.
-pub(crate) fn upsert_sql(
-    table: &TableMeta,
-    values: &[(&'static str, Value)],
-    conflict_column: &'static str,
-    action: &ConflictAction,
-) -> Result<(String, Vec<Value>)> {
-    check_column(table, conflict_column)?;
-    let (mut sql, mut params) = crate::sql::insert_sql(table, values, false)?;
-    // insert_sql does not validate against metadata; do it here.
-    for (name, _) in values {
-        check_column(table, name)?;
-    }
-    let _ = write!(sql, " ON CONFLICT ({})", quote_ident(conflict_column)?);
-    if let Some(column) = table.soft_delete_column() {
-        let _ = write!(sql, " WHERE {} IS NULL", quote_ident(column.name)?);
-    }
-    match action {
-        ConflictAction::DoNothing => sql.push_str(" DO NOTHING"),
-        ConflictAction::DoUpdate(assignments) => {
-            if assignments.is_empty() {
-                return Err(Error::invalid_query("upsert update has no fields to set"));
-            }
-            sql.push_str(" DO UPDATE SET ");
-            write_assignments(&mut sql, &mut params, table, assignments)?;
-        }
-    }
-    sql.push_str(" RETURNING ");
-    sql.push_str(&column_list(table)?);
-    Ok((sql, params))
 }
 
 /// Renders a caller-supplied primary-key value for
@@ -523,6 +467,7 @@ pub(crate) async fn fetch_locked_optional<M: Model>(
     conditions: &[Condition],
 ) -> Result<Option<M>> {
     let (sql, params) = select_locked_sql(
+        executor.dialect(),
         &M::TABLE,
         &SelectSpec {
             conditions,
@@ -533,6 +478,7 @@ pub(crate) async fn fetch_locked_optional<M: Model>(
                 update: true,
                 skip_locked: false,
                 no_wait: false,
+                origin: LockOrigin::Internal,
             }),
         },
     )?;

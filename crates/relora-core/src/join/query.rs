@@ -5,6 +5,7 @@
 use super::build::JoinSelect;
 use super::{JoinKind, JoinOn, JoinOrder, JoinState};
 use crate::condition::{Condition, Order};
+use crate::dialect::Dialect;
 use crate::error::{Error, Result};
 use crate::executor::Executor;
 use crate::model::Model;
@@ -215,9 +216,18 @@ macro_rules! join_builder {
             /// soft-delete column, invalid relation metadata,
             /// or row locking on the base query.
             pub fn to_sql(&self) -> Result<String> {
+                self.to_sql_for(Dialect::Postgres)
+            }
+
+            /// Like [`Self::to_sql`], rendering for `dialect`.
+            ///
+            /// # Errors
+            ///
+            /// See [`Self::to_sql`].
+            pub fn to_sql_for(&self, dialect: Dialect) -> Result<String> {
                 Ok(self
                     .state
-                    .build(JoinSelect::Pairs, self.state.base.limit)?
+                    .build(dialect, JoinSelect::Pairs, self.state.base.limit)?
                     .0)
             }
 

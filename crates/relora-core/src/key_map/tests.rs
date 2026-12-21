@@ -5,11 +5,20 @@ use jiff::Timestamp;
 use jiff::civil::Time;
 
 fn key(value: &Value) -> CanonicalKey {
-    CanonicalKey::new(value, ColumnType::Unknown, ColumnType::Unknown)
+    CanonicalKey::new(
+        Dialect::Postgres,
+        value,
+        ColumnType::Unknown,
+        ColumnType::Unknown,
+    )
 }
 
 fn key_for(value: &Value, parent: ColumnType, target: ColumnType) -> CanonicalKey {
-    CanonicalKey::new(value, parent, target)
+    CanonicalKey::new(Dialect::Postgres, value, parent, target)
+}
+
+fn sqlite_key(value: &Value, parent: ColumnType, target: ColumnType) -> CanonicalKey {
+    CanonicalKey::new(Dialect::Sqlite, value, parent, target)
 }
 
 #[test]
@@ -251,4 +260,98 @@ fn array_keys_canonicalize_elementwise() {
     )
     .unwrap();
     assert_eq!(key(&parent), key(&fetched));
+}
+
+/// M2 regression: SQLite canonicalization follows SQLite
+/// comparison, not Postgres': no microsecond flooring, bool is
+/// integer 0/1, int/real compare exactly, cross-storage text
+/// spellings group with typed keys, JSON is exact text.
+#[test]
+fn sqlite_keys_follow_sqlite_comparison() {
+    use ColumnType as Ty;
+    // Nanosecond-distinct timestamps/times stay distinct.
+    let a: Timestamp = "2026-12-21T01:02:03.000000001Z".parse().unwrap();
+    let b: Timestamp = "2026-12-21T01:02:03.000000002Z".parse().unwrap();
+    assert_ne!(
+        sqlite_key(&Value::Timestamp(a), Ty::Timestamp, Ty::Timestamp),
+        sqlite_key(&Value::Timestamp(b), Ty::Timestamp, Ty::Timestamp)
+    );
+    // ...while Postgres floors both to the same microsecond.
+    assert_eq!(
+        key_for(&Value::Timestamp(a), Ty::Timestamp, Ty::Timestamp),
+        key_for(&Value::Timestamp(b), Ty::Timestamp, Ty::Timestamp)
+    );
+    let t1: Time = "01:02:03.000000001".parse().unwrap();
+    let t2: Time = "01:02:03.000000002".parse().unwrap();
+    assert_ne!(
+        sqlite_key(&Value::Time(t1), Ty::Time, Ty::Time),
+        sqlite_key(&Value::Time(t2), Ty::Time, Ty::Time)
+    );
+    // Bool matches integer 0/1 both directions.
+    assert_eq!(
+        sqlite_key(&Value::Bool(true), Ty::Bool, Ty::I64),
+        sqlite_key(&Value::I64(1), Ty::Bool, Ty::I64)
+    );
+    assert_eq!(
+        sqlite_key(&Value::I64(0), Ty::I64, Ty::Bool),
+        sqlite_key(&Value::Bool(false), Ty::I64, Ty::Bool)
+    );
+    assert_ne!(
+        key_for(&Value::Bool(true), Ty::Bool, Ty::I64),
+        key_for(&Value::I64(1), Ty::Bool, Ty::I64)
+    );
+    // Exact int/real: 2^53+1 does not group with 2^53.0.
+    assert_ne!(
+        sqlite_key(&Value::I64(9_007_199_254_740_993), Ty::I64, Ty::F64),
+        sqlite_key(&Value::F64(9_007_199_254_740_992.0), Ty::I64, Ty::F64)
+    );
+    // UUID text spellings (upper-case, braced) match the UUID.
+    let uuid = Uuid::from_u128(0x550e_8400_e29b_41d4_a716_4466_5544_0000);
+    for spelling in [
+        uuid.to_string().to_uppercase(),
+        format!("{{{uuid}}}"),
+        uuid.simple().to_string(),
+    ] {
+        assert_eq!(
+            sqlite_key(&Value::Text(spelling), Ty::Text, Ty::Uuid),
+            sqlite_key(&Value::Uuid(uuid), Ty::Text, Ty::Uuid)
+        );
+    }
+    // Text number against numeric column; plain text pair
+    // stays exact text.
+    assert_eq!(
+        sqlite_key(&Value::Text("001".to_owned()), Ty::Text, Ty::I64),
+        sqlite_key(&Value::I64(1), Ty::Text, Ty::I64)
+    );
+    assert_ne!(
+        sqlite_key(&Value::Text("001".to_owned()), Ty::Text, Ty::Text),
+        sqlite_key(&Value::Text("1".to_owned()), Ty::Text, Ty::Text)
+    );
+    // Timestamp/date/time text spellings match typed keys.
+    assert_eq!(
+        sqlite_key(
+            &Value::Text("2026-12-21T01:02:03.000000001Z".to_owned()),
+            Ty::Text,
+            Ty::Timestamp
+        ),
+        sqlite_key(&Value::Timestamp(a), Ty::Text, Ty::Timestamp)
+    );
+    // JSON: exact serialization, 1 != 1.0, key order matters
+    // only as serialized (serde_json object order is sorted
+    // without preserve_order, so both spellings of the same
+    // parsed value serialize identically).
+    let one = Value::Json(serde_json::json!({"a": 1}));
+    let one_float = Value::Json(serde_json::json!({"a": 1.0}));
+    assert_ne!(
+        sqlite_key(&one, Ty::Json, Ty::Json),
+        sqlite_key(&one_float, Ty::Json, Ty::Json)
+    );
+    assert_eq!(
+        key_for(&one, Ty::Json, Ty::Json),
+        key_for(&one_float, Ty::Json, Ty::Json)
+    );
+    assert_eq!(
+        sqlite_key(&one, Ty::Json, Ty::Text),
+        sqlite_key(&Value::Text("{\"a\":1}".to_owned()), Ty::Json, Ty::Text)
+    );
 }

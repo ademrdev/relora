@@ -221,12 +221,115 @@ pub enum Error {
         name: String,
     },
 
-    /// The advisory lock could not be acquired within the timeout.
-    #[error("timed out after {timeout_ms}ms waiting for the migration advisory lock")]
+    /// Runner options are out of range (see
+    /// [`crate::MigratorOptions::validate`]).
+    #[error("invalid migrator options: {message}")]
+    InvalidOptions {
+        /// What is wrong; never contains data values.
+        message: String,
+    },
+
+    /// A migration contains transaction-control SQL
+    /// (`BEGIN`/`COMMIT`/`ROLLBACK`/savepoints, or statements
+    /// that cannot run inside a transaction such as `VACUUM`)
+    /// that would break the runner's own transaction and
+    /// tracking bookkeeping. Rejected before anything executes.
+    #[error(
+        "migration {version}_{name} contains {statement}, which the migration runner does not allow; remove the transaction control (the runner manages transactions, or mark the file -- relora:no-transaction for statements like VACUUM)"
+    )]
+    TransactionControl {
+        /// Migration version.
+        version: i64,
+        /// Migration name.
+        name: String,
+        /// The offending statement keyword, e.g. `COMMIT`.
+        statement: &'static str,
+    },
+
+    /// A SQLite migration sets a session-state pragma
+    /// (`foreign_keys`, `ignore_check_constraints`,
+    /// `busy_timeout`, …) that would poison later migrations
+    /// and the runner's tracking bookkeeping on its shared
+    /// connection. Rejected before anything executes; the
+    /// runner resets session state after every migration as
+    /// a second line of defense. Read-only pragma queries
+    /// and persistent header pragmas (`user_version`,
+    /// `application_id`) are allowed.
+    #[error(
+        "migration {version}_{name} sets PRAGMA {pragma}, which the migration runner does not allow; session pragmas are owned by the runner (use MigratorOptions::sqlite_disable_foreign_keys for foreign_keys)"
+    )]
+    SessionPragma {
+        /// Migration version.
+        version: i64,
+        /// Migration name.
+        name: String,
+        /// The offending pragma name, e.g. `foreign_keys`.
+        pragma: &'static str,
+    },
+
+    /// `PRAGMA foreign_key_check` found violations after a
+    /// SQLite migration run with
+    /// `sqlite_disable_foreign_keys`; that migration was
+    /// rolled back (or left dirty for a no-transaction
+    /// migration).
+    #[error(
+        "migration {version}_{name} left {violations} foreign-key violation(s) (PRAGMA foreign_key_check); it was not recorded as applied"
+    )]
+    ForeignKeyCheckFailed {
+        /// Migration version.
+        version: i64,
+        /// Migration name.
+        name: String,
+        /// Number of violating rows reported by the check.
+        violations: usize,
+    },
+
+    /// The migration lock could not be acquired within the
+    /// timeout (Postgres advisory lock, or the SQLite write
+    /// lock past `busy_timeout`).
+    #[error("timed out after {timeout_ms}ms waiting for the migration lock")]
     LockTimeout {
         /// Configured lock timeout in milliseconds.
         timeout_ms: u64,
     },
+
+    /// `run_sqlite` / `revert_sqlite` / `repair_sqlite` was
+    /// given an in-memory (or temporary) SQLite database on a
+    /// pool that cannot spare a keepalive connection. The
+    /// locked paths detach their connection from the pool
+    /// and close it afterwards, and a shared-cache in-memory
+    /// database is dropped when its last connection closes —
+    /// with `max_connections = 1` the applied migrations
+    /// would vanish with the database, so the run is refused
+    /// before anything executes (audit10 M1). Raise
+    /// `max_connections` to at least 2 so a second pooled
+    /// connection can be held open for the run, or use a
+    /// file database. (`status_sqlite` never detaches and
+    /// has no such requirement.)
+    #[error(
+        "cannot run SQLite migrations on an in-memory database with max_connections = {max_connections}: the runner detaches and closes its connection, which would destroy the database; raise max_connections to at least 2 so a keepalive connection can hold it open, or use a file database"
+    )]
+    InMemoryPoolTooSmall {
+        /// The pool's configured `max_connections`.
+        max_connections: u32,
+    },
+
+    /// `run_sqlite` / `revert_sqlite` / `repair_sqlite` was
+    /// given a `cache=private` in-memory SQLite database:
+    /// every pooled connection sees a different empty
+    /// database, so migrations would apply to one
+    /// connection's database and vanish for the rest.
+    /// Detected at entry (the keepalive connection can
+    /// begin its own write transaction while the runner
+    /// holds `BEGIN IMMEDIATE`, which a shared-cache
+    /// database forbids) and refused before anything
+    /// applies (audit11 M1 low). Use `cache=shared`
+    /// (`sqlite::memory:` defaults to it) or a file
+    /// database.
+    #[error(
+        "cannot run SQLite migrations on a cache=private in-memory database: each pooled connection sees a different database; use cache=shared (the default for sqlite::memory:) or a file database"
+    )]
+    InMemoryPrivateCache,
 
     /// Internal invariant violated (a bug in Relora, not user error).
     #[error("internal migration runner error: {message}")]
@@ -261,6 +364,7 @@ pub enum Error {
 
 impl Error {
     /// Wraps a sqlx error with operation context.
+    #[cfg_attr(not(any(feature = "postgres", feature = "sqlite")), allow(dead_code))]
     pub(crate) fn database(operation: impl Into<String>, source: sqlx::Error) -> Self {
         let detail = sanitized_detail(&source);
         Self::Database {

@@ -3,6 +3,7 @@
 //! without it): exit codes 0/1/2, JSON stdout, and the
 //! database URL never being echoed.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(feature = "postgres")]
 
 use std::path::PathBuf;
 use std::process::{Command, Output};

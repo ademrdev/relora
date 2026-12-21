@@ -1,0 +1,38 @@
+[package]
+name = "relora-sqlite"
+description = "SQLite driver for Relora, built on sqlx."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords = ["orm", "sqlite", "sqlx", "async", "database"]
+categories = ["database"]
+
+[lints]
+workspace = true
+
+[dependencies]
+jiff = { version = "1", default-features = false, features = ["std"] }
+relora-core = { version = "0.0.1", path = "../relora-core" }
+serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = [
+    "runtime-tokio",
+    "sqlite-bundled",
+] }
+# rt+macros: the streaming producer task (spawn/select!); sync: tx mutex + stream channel.
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["std"] }
+
+[dev-dependencies]
+# Direct pool access for poisoned-idle-connection tests.
+sqlx = { version = "0.9", default-features = false, features = [
+    "runtime-tokio",
+    "sqlite-bundled",
+] }
+relora-macros = { version = "0.0.1", path = "../relora-macros" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+uuid = { version = "1", features = ["std"] }

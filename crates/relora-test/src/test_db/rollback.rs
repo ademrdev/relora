@@ -82,6 +82,20 @@ impl Executor for Rollback {
         self.tx.fetch_rows(sql, params).await
     }
 
+    async fn fetch_rows_atomic<'a, V>(
+        &'a self,
+        statements: Vec<(OwnedSql, Vec<Value>)>,
+        validate: V,
+    ) -> relora_core::Result<Vec<Vec<RawRow>>>
+    where
+        V: FnOnce(&[Vec<RawRow>]) -> relora_core::Result<()> + Send + 'a,
+    {
+        for (sql, _) in &statements {
+            reject_asserted(sql.as_sql())?;
+        }
+        self.tx.fetch_rows_atomic(statements, validate).await
+    }
+
     fn stream_models<M: Model + 'static>(
         &self,
         sql: OwnedSql,

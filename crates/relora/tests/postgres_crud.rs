@@ -11,8 +11,19 @@ use common::{UpdateUser, User, new_user, pg_setup, pg_teardown};
 use relora::Database;
 use relora::core::Error;
 
+/// Audit5: both tests in this binary share the
+/// `relora_p2_users` table (plus `relora_p2_tags` /
+/// `relora_p2_only_ids` / the skip trigger) through
+/// `pg_setup`'s drop-and-recreate, so running them in
+/// parallel races setup, data, and teardown against each
+/// other. Serialize them on this lock, held from setup
+/// through teardown; other test binaries run sequentially
+/// under cargo, so no cross-binary lock is needed.
+static PG_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test]
 async fn crud_soft_delete_bulk_upsert_and_locking() {
+    let _serial = PG_SERIAL.lock().await;
     let Some(db) = pg_setup().await else {
         eprintln!("RELORA_TEST_DATABASE_URL not set; skipping");
         return;
@@ -424,5 +435,60 @@ async fn run_nothing_to_set(db: &Database) -> relora::Result<()> {
         db.raw_execute(relora::core::AssertSqlSafe(drop), vec![])
             .await?;
     }
+    Ok(())
+}
+
+/// Audit2 medium (Postgres): `insert_many` count validation
+/// runs inside the atomic boundary. A `BEFORE INSERT`
+/// trigger returning `NULL` silently skips one row; that is
+/// a short-count error with nothing persisted, on the pool
+/// and inside a transaction (outer work survives).
+#[tokio::test]
+async fn insert_many_trigger_skip_rolls_back() {
+    let _serial = PG_SERIAL.lock().await;
+    let Some(db) = pg_setup().await else {
+        eprintln!("RELORA_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let result = insert_many_trigger_skip(&db).await;
+    let _ = db
+        .raw_execute(
+            relora::core::AssertSqlSafe("DROP FUNCTION IF EXISTS relora_skip_one() CASCADE"),
+            vec![],
+        )
+        .await;
+    pg_teardown(db).await;
+    result.unwrap();
+}
+
+async fn insert_many_trigger_skip(db: &Database) -> relora::Result<()> {
+    for statement in [
+        "CREATE FUNCTION relora_skip_one() RETURNS trigger AS $$ \
+         BEGIN \
+           IF NEW.email = 'skip@x.io' THEN RETURN NULL; END IF; \
+           RETURN NEW; \
+         END; $$ LANGUAGE plpgsql",
+        "CREATE TRIGGER relora_skip_one BEFORE INSERT ON relora_p2_users \
+         FOR EACH ROW EXECUTE FUNCTION relora_skip_one()",
+    ] {
+        db.raw_execute(relora::core::AssertSqlSafe(statement), vec![])
+            .await?;
+    }
+    let err = User::insert_many(db, vec![new_user("kept@x.io"), new_user("skip@x.io")])
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Decode { .. }), "{err:?}");
+    assert_eq!(User::query().count(db).await?, 0);
+
+    // Inside a transaction: only the batch rolls back.
+    let tx = db.begin().await?;
+    User::insert(&tx, new_user("outer@x.io")).await?;
+    let err = User::insert_many(&tx, vec![new_user("batch@x.io"), new_user("skip@x.io")])
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Decode { .. }), "{err:?}");
+    User::insert(&tx, new_user("after@x.io")).await?;
+    tx.commit().await?;
+    assert_eq!(User::query().count(db).await?, 2);
     Ok(())
 }

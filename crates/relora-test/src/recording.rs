@@ -11,7 +11,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 
-use relora_core::{Executor, Model, ModelStream, OwnedSql, RawRow, Result, Sql, Stream, Value};
+use relora_core::{
+    Dialect, Executor, Model, ModelStream, OwnedSql, RawRow, Result, Sql, Stream, Value,
+};
 
 /// An [`Executor`] wrapper recording every SQL statement it runs.
 ///
@@ -20,7 +22,7 @@ use relora_core::{Executor, Model, ModelStream, OwnedSql, RawRow, Result, Sql, S
 /// paths still assert together.
 ///
 /// ```
-/// # async fn run(db: &relora_postgres::Database) -> relora_core::Result<()> {
+/// # async fn run<E: relora_core::Executor + Clone>(db: &E) -> relora_core::Result<()> {
 /// use relora_core::{AssertSqlSafe, Executor as _};
 /// use relora_test::RecordingExecutor;
 ///
@@ -160,6 +162,10 @@ fn format_queries(queries: &[String]) -> String {
 }
 
 impl<E: Executor> Executor for RecordingExecutor<E> {
+    fn dialect(&self) -> Dialect {
+        self.inner.dialect()
+    }
+
     async fn fetch_models<'a, M: Model + 'a>(
         &'a self,
         sql: Sql<'a>,
@@ -186,6 +192,20 @@ impl<E: Executor> Executor for RecordingExecutor<E> {
     async fn fetch_rows<'a>(&'a self, sql: Sql<'a>, params: Vec<Value>) -> Result<Vec<RawRow>> {
         self.record(sql.as_str());
         self.inner.fetch_rows(sql, params).await
+    }
+
+    async fn fetch_rows_atomic<'a, V>(
+        &'a self,
+        statements: Vec<(OwnedSql, Vec<Value>)>,
+        validate: V,
+    ) -> Result<Vec<Vec<RawRow>>>
+    where
+        V: FnOnce(&[Vec<RawRow>]) -> Result<()> + Send + 'a,
+    {
+        for (sql, _) in &statements {
+            self.record(sql.as_str());
+        }
+        self.inner.fetch_rows_atomic(statements, validate).await
     }
 
     fn stream_models<M: Model + 'static>(

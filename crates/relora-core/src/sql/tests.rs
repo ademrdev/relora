@@ -150,3 +150,38 @@ fn delete_with_condition() {
     assert_eq!(sql, "DELETE FROM \"users\" WHERE \"id\" = $1");
     assert_eq!(params, vec![Value::I64(7)]);
 }
+
+#[test]
+fn sqlite_select_offset_without_limit_and_placeholders() {
+    let cond = Condition::Comparison {
+        column: "age",
+        op: Op::Ge,
+        value: Value::I32(18),
+    };
+    let (sql, params) = select_sql_for(
+        Dialect::Sqlite,
+        &TABLE,
+        &[cond],
+        &[Order {
+            column: "email",
+            direction: Direction::Asc,
+        }],
+        None,
+        Some(20),
+    )
+    .unwrap();
+    assert_eq!(
+        sql,
+        "SELECT \"id\", \"email\", \"age\" FROM \"users\" \
+         WHERE \"age\" >= ? ORDER BY \"email\" ASC NULLS LAST LIMIT -1 OFFSET ?"
+    );
+    assert_eq!(params.len(), 2);
+    let (sql, _) = insert_sql_for(
+        Dialect::Sqlite,
+        &TABLE,
+        &[("email", Value::Text("a@b.c".to_owned()))],
+        true,
+    )
+    .unwrap();
+    assert!(sql.contains("VALUES (?) RETURNING"), "{sql}");
+}

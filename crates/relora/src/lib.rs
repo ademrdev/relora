@@ -1,4 +1,4 @@
-//! Relora: an async-first Rust ORM for Postgres.
+//! Relora: an async-first Rust ORM for Postgres and SQLite.
 //!
 //! Relora is a thin, SQL-shaped, type-safe ORM: plain structs, a typed
 //! query builder as the foundation, and Active Record convenience for
@@ -25,7 +25,12 @@
 //! With the default `postgres` feature, `Database` connects the
 //! pool and the same model code runs against it — insert, typed
 //! queries, finders, and closure transactions. The end-to-end
-//! example lives on the `postgres` module.
+//! example lives on the `postgres` module. The `sqlite` feature
+//! (additive, or alone via
+//! `--no-default-features --features sqlite`, which compiles no
+//! Postgres driver) exposes the same API over SQLite in the
+//! `sqlite` module; dialect differences are documented there
+//! and in `relora-sqlite`.
 
 //! Composite primary keys are not supported in v1:
 //!
@@ -120,6 +125,10 @@ pub use relora_core::Result;
 
 /// Runtime value type exchanged with backends.
 pub use relora_core::Value;
+
+/// SQL dialect an executor speaks (`Postgres` / `Sqlite`);
+/// builders render generated SQL for the executor's dialect.
+pub use relora_core::Dialect;
 
 /// Executor trait implemented by `Database` and `Transaction`;
 /// its methods take [`Sql`] — a bare `&str` never executes.
@@ -392,3 +401,19 @@ pub use relora_postgres::check_schema;
 /// feature).
 #[cfg(feature = "postgres")]
 pub use relora_postgres::introspect_schema;
+
+/// SQLite driver re-export (`sqlite` feature, additive; the
+/// default backend remains Postgres). The same models run
+/// against it:
+///
+/// ```no_run
+/// # #[cfg(feature = "sqlite")]
+/// # async fn run() -> relora::Result<()> {
+/// let db = relora::sqlite::Database::in_memory().await?;
+/// # Ok(())
+/// # }
+/// ```
+#[cfg(feature = "sqlite")]
+pub mod sqlite {
+    pub use relora_sqlite::*;
+}

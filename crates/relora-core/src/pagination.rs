@@ -126,7 +126,8 @@ impl<M: Model> Query<M> {
             .ok_or_else(|| Error::invalid_query("page offset overflow"))?;
         let order = self.order_with_pk_tiebreaker()?;
         let total = self.clone().count(executor).await?;
-        let (sql, params) = self.build_select(Some(per_page), Some(offset), &order)?;
+        let (sql, params) =
+            self.build_select_for(executor.dialect(), Some(per_page), Some(offset), &order)?;
         let items = executor
             .fetch_models(crate::sql::Sql::from_generated(&sql), params)
             .await?;
@@ -179,7 +180,8 @@ impl<M: Model> Query<M> {
             let values = decode_cursor(cursor, &M::TABLE, &order)?;
             self.conditions.push(cursor_condition(&order, &values));
         }
-        let (sql, params) = self.build_select(Some(fetch_limit), None, &order)?;
+        let (sql, params) =
+            self.build_select_for(executor.dialect(), Some(fetch_limit), None, &order)?;
         let mut items = executor
             .fetch_models::<M>(crate::sql::Sql::from_generated(&sql), params)
             .await?;

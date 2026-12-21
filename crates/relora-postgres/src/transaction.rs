@@ -3,13 +3,13 @@
 
 use std::sync::Arc;
 
-use relora_core::{Error, Result};
+use relora_core::{Error, OwnedSql, RawRow, Result, Value};
 use sqlx::Postgres;
 use tokio::sync::Mutex;
 
 use crate::database::statement_timeout_ms;
 use crate::error_map::map_error;
-use crate::execute::execute_on;
+use crate::execute::{execute_on, fetch_rows_on};
 
 mod aborted;
 mod executor;
@@ -506,6 +506,105 @@ impl Transaction {
             );
             record_aborted(&self.aborted, &err);
         }
+    }
+
+    /// Atomic batch under a savepoint, backing
+    /// `Executor::fetch_rows_atomic` (`insert_many`): every
+    /// statement runs on this transaction's connection while
+    /// holding its mutex, a failure rolls back to the
+    /// savepoint and restores the pre-batch aborted state (so
+    /// the outer transaction stays usable and the caller may
+    /// catch the error and continue), and success releases
+    /// the savepoint. Cancellation mid-batch records an
+    /// unknown abort like any in-flight statement, so commit
+    /// rolls back instead of guessing.
+    pub(crate) async fn fetch_rows_atomic<'a, V>(
+        &'a self,
+        statements: Vec<(OwnedSql, Vec<Value>)>,
+        validate: V,
+    ) -> Result<Vec<Vec<RawRow>>>
+    where
+        V: FnOnce(&[Vec<RawRow>]) -> Result<()> + Send + 'a,
+    {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let name = format!("relora_atomic_{}", COUNTER.fetch_add(1, Ordering::Relaxed));
+        let state = Arc::clone(&self.aborted);
+        guarded(state, "atomic batch", async {
+            let prior_aborted = self.aborted_snapshot();
+            let mut guard = self.inner.lock().await;
+            let tx = guard
+                .as_mut()
+                .ok_or_else(|| Error::invalid_query("transaction already finished"))?;
+            // Counter-derived identifier, never caller input.
+            if let Err(err) = execute_on(tx, &format!("SAVEPOINT {name}"), Vec::new()).await {
+                record_aborted(&self.aborted, &err);
+                return Err(err);
+            }
+            let mut batches = Vec::with_capacity(statements.len());
+            let mut failure = None;
+            for (sql, params) in statements {
+                match fetch_rows_on(tx, sql.as_str(), params).await {
+                    Ok(rows) => batches.push(rows),
+                    Err(err) => {
+                        failure = Some(err);
+                        break;
+                    }
+                }
+            }
+            // Validation inside the savepoint: its error
+            // rolls the batch back like a statement error,
+            // restoring the pre-batch aborted state below.
+            let failure = failure.or_else(|| validate(&batches).err());
+            match failure {
+                None => {
+                    match execute_on(tx, &format!("RELEASE SAVEPOINT {name}"), Vec::new()).await {
+                        Ok(_) => Ok(batches),
+                        Err(release_err) => {
+                            // Deferred constraint at release, or
+                            // the aborted echo: try to recover
+                            // the outer transaction, record the
+                            // error if recovery fails.
+                            let recovered = execute_on(
+                                tx,
+                                &format!("ROLLBACK TO SAVEPOINT {name}"),
+                                Vec::new(),
+                            )
+                            .await
+                            .is_ok()
+                                && execute_on(tx, &format!("RELEASE SAVEPOINT {name}"), Vec::new())
+                                    .await
+                                    .is_ok();
+                            if recovered {
+                                self.restore_aborted(prior_aborted);
+                            } else {
+                                record_aborted(&self.aborted, &release_err);
+                            }
+                            Err(release_err)
+                        }
+                    }
+                }
+                Some(err) => {
+                    let recovered =
+                        execute_on(tx, &format!("ROLLBACK TO SAVEPOINT {name}"), Vec::new())
+                            .await
+                            .is_ok()
+                            && execute_on(tx, &format!("RELEASE SAVEPOINT {name}"), Vec::new())
+                                .await
+                                .is_ok();
+                    if recovered {
+                        // Outer transaction is back to its
+                        // pre-batch state; the batch error is
+                        // the caller's to catch.
+                        self.restore_aborted(prior_aborted);
+                    } else {
+                        record_aborted(&self.aborted, &err);
+                    }
+                    Err(err)
+                }
+            }
+        })
+        .await
     }
 
     /// Executes a parameterless internal statement, recording

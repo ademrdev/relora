@@ -74,6 +74,20 @@ impl Executor for Transaction {
         .await
     }
 
+    /// Atomic batch under a savepoint inside this
+    /// transaction (see `Transaction::fetch_rows_atomic`).
+    #[tracing::instrument(skip_all, fields(statements = statements.len()))]
+    async fn fetch_rows_atomic<'a, V>(
+        &'a self,
+        statements: Vec<(OwnedSql, Vec<Value>)>,
+        validate: V,
+    ) -> Result<Vec<Vec<RawRow>>>
+    where
+        V: FnOnce(&[Vec<RawRow>]) -> Result<()> + Send + 'a,
+    {
+        Transaction::fetch_rows_atomic(self, statements, validate).await
+    }
+
     fn stream_models<M: Model + 'static>(
         &self,
         sql: OwnedSql,

@@ -65,10 +65,44 @@
 //!   Avoid `char(n)` and nondeterministic-collation columns as
 //!   relation keys, or store the key exactly as parents hold
 //!   it (including `BPCHAR` blank padding).
+//!
+//! On SQLite the comparison rules differ, and canonicalization
+//! follows them instead ([`CanonicalKey::new`] takes the
+//! executor's dialect):
+//!
+//! - `TIMESTAMPTZ`/`TIME` keys keep full nanosecond precision
+//!   (SQLite stores the fixed-width text Relora binds; there is
+//!   no microsecond flooring, so parents differing only below a
+//!   microsecond stay distinct).
+//! - `bool` is the integer 0/1, so a `bool` key matches an
+//!   integer key of 0/1 and vice versa (Postgres keeps them
+//!   distinct).
+//! - Integers and floats compare exactly (SQLite's
+//!   integer/real comparison does not round through `f64`), so
+//!   2^53+1 does not group with 2^53.0.
+//! - Cross-storage spellings canonicalize by the declared type
+//!   pair: a text key that spells a UUID/timestamp/date/time/
+//!   number matches the typed key on the other side (any UUID
+//!   spelling — upper-case, braced, unhyphenated — parses to
+//!   the same UUID; see the `relora-sqlite` docs for the
+//!   storage-spelling rules this relies on).
+//! - JSON keys compare as exact serialized text (SQLite JSON
+//!   equality is text equality): `{"a":1}` and `{"a":1.0}` are
+//!   distinct keys, and key order/whitespace matter. Values
+//!   written through Relora always carry its canonical
+//!   serialization, so they group consistently; externally
+//!   written spellings may surface as unmatched-row errors.
+//! - Text keys compare exactly (the default `BINARY`
+//!   collation). A key column declared with a non-default
+//!   collation (`COLLATE NOCASE`, `COLLATE RTRIM`, …) can make
+//!   SQLite match rows exact grouping cannot represent; those
+//!   surface as unmatched-row errors, never silent drops. Do
+//!   not use non-`BINARY` collations on relation key columns.
 
 use jiff::civil::Date;
 use uuid::Uuid;
 
+use crate::dialect::Dialect;
 use crate::meta::ColumnType;
 use crate::value::{ArrayElementType, Value};
 
@@ -247,13 +281,16 @@ pub(crate) enum CanonicalKey {
     Bytes(Vec<u8>),
     /// `UUID`.
     Uuid(Uuid),
-    /// `TIMESTAMPTZ` floored to microseconds since the Unix
-    /// epoch.
-    TimestampMicros(i128),
+    /// `TIMESTAMPTZ` since the Unix epoch, scaled by dialect:
+    /// microseconds on Postgres (its storage precision),
+    /// nanoseconds on SQLite (full precision). One executor
+    /// speaks one dialect, so scales never mix.
+    Timestamp(i128),
     /// `DATE`.
     Date(Date),
-    /// `TIME` floored to microseconds since midnight.
-    TimeMicros(i64),
+    /// `TIME` since midnight, scaled like [`Self::Timestamp`]
+    /// (microseconds on Postgres, nanoseconds on SQLite).
+    Time(i64),
     /// `JSONB`, canonicalized deeply.
     Json(JsonKey),
     /// Array key, elements canonicalized (`None` is a NULL
@@ -264,32 +301,55 @@ pub(crate) enum CanonicalKey {
 impl CanonicalKey {
     /// Canonicalizes a non-null key `value` from a relation
     /// whose parent key column is declared `parent_ty` and
-    /// whose target key column is declared `target_ty`. Both
-    /// sides of the relation canonicalize with the same type
-    /// pair, so the conversion Postgres applies to the pair
-    /// (see module docs) is applied identically to parent and
-    /// fetched keys.
-    pub(crate) fn new(value: &Value, parent_ty: ColumnType, target_ty: ColumnType) -> Self {
-        Self::with_context(
-            value,
-            NumericContext::for_pair(parent_ty, target_ty),
-            parent_ty,
-            target_ty,
-        )
+    /// whose target key column is declared `target_ty`, under
+    /// `dialect`'s comparison rules (see module docs). Both
+    /// sides of the relation canonicalize with the same
+    /// dialect and type pair, so the conversion the database
+    /// applies to the pair is applied identically to parent
+    /// and fetched keys.
+    pub(crate) fn new(
+        dialect: Dialect,
+        value: &Value,
+        parent_ty: ColumnType,
+        target_ty: ColumnType,
+    ) -> Self {
+        // SQLite compares integers and reals exactly; only
+        // Postgres rounds integers through float8 when a float
+        // is involved in the pair.
+        let numeric = match dialect {
+            Dialect::Postgres => NumericContext::for_pair(parent_ty, target_ty),
+            Dialect::Sqlite => NumericContext::Exact,
+        };
+        Self::with_context(dialect, value, numeric, parent_ty, target_ty)
     }
 
     fn with_context(
+        dialect: Dialect,
         value: &Value,
         numeric: NumericContext,
         parent_ty: ColumnType,
         target_ty: ColumnType,
     ) -> Self {
+        // SQLite cross-storage spellings: canonicalize by the
+        // declared type pair, so a text spelling of the other
+        // side's type groups with the typed value (and bool,
+        // stored as integer 0/1, groups with integers).
+        if dialect == Dialect::Sqlite
+            && let Some(key) = sqlite_cross_storage_key(value, parent_ty, target_ty)
+        {
+            return key;
+        }
+        let sqlite = dialect == Dialect::Sqlite;
         match value {
             // Callers filter SQL NULL before canonicalizing; a
             // NULL reaching here (array elements are handled
             // separately) canonicalizes as JSON null, which no
             // parent key can equal unless it is itself JSON.
             Value::Null => Self::Json(JsonKey::Null),
+            // On SQLite bool is integer storage (handled above
+            // too, kept here so the match stays total by
+            // value shape alone).
+            Value::Bool(v) if sqlite => Self::Numeric(NumericKey::from_i128(i128::from(*v))),
             Value::Bool(v) => Self::Bool(*v),
             Value::I16(v) => Self::Numeric(numeric_key_i128(i128::from(*v), numeric)),
             Value::I32(v) => Self::Numeric(numeric_key_i128(i128::from(*v), numeric)),
@@ -299,16 +359,12 @@ impl CanonicalKey {
             Value::Text(v) => Self::Text(v.clone()),
             Value::Bytes(v) => Self::Bytes(v.clone()),
             Value::Uuid(v) => Self::Uuid(*v),
-            Value::Timestamp(v) => Self::TimestampMicros(
-                i128::from(v.as_second()) * 1_000_000
-                    + i128::from(v.subsec_nanosecond().div_euclid(1_000)),
-            ),
+            Value::Timestamp(v) => Self::Timestamp(timestamp_key(*v, dialect)),
             Value::Date(v) => Self::Date(*v),
-            Value::Time(v) => Self::TimeMicros(
-                ((i64::from(v.hour()) * 60 + i64::from(v.minute())) * 60 + i64::from(v.second()))
-                    * 1_000_000
-                    + i64::from(v.subsec_nanosecond() / 1_000),
-            ),
+            Value::Time(v) => Self::Time(time_key(*v, dialect)),
+            // SQLite JSON equality is text equality: the exact
+            // serialization is the key, never the deep form.
+            Value::Json(v) if sqlite => Self::Text(v.to_string()),
             Value::Json(v) => Self::Json(JsonKey::canonical(v)),
             Value::Array { items, .. } => {
                 let element_context = match (parent_ty, target_ty) {
@@ -323,6 +379,7 @@ impl CanonicalKey {
                         .map(|item| match item {
                             Value::Null => None,
                             other => Some(Self::with_context(
+                                dialect,
                                 other,
                                 element_context,
                                 ColumnType::Unknown,
@@ -333,6 +390,101 @@ impl CanonicalKey {
                 )
             }
         }
+    }
+}
+
+/// Timestamp key scaled by dialect: Postgres stores/compares
+/// microseconds (floor), SQLite text storage keeps the full
+/// nanoseconds Relora binds.
+fn timestamp_key(value: jiff::Timestamp, dialect: Dialect) -> i128 {
+    match dialect {
+        Dialect::Postgres => {
+            i128::from(value.as_second()) * 1_000_000
+                + i128::from(value.subsec_nanosecond().div_euclid(1_000))
+        }
+        Dialect::Sqlite => {
+            i128::from(value.as_second()) * 1_000_000_000 + i128::from(value.subsec_nanosecond())
+        }
+    }
+}
+
+/// Time key scaled like [`timestamp_key`].
+fn time_key(value: jiff::civil::Time, dialect: Dialect) -> i64 {
+    let seconds =
+        (i64::from(value.hour()) * 60 + i64::from(value.minute())) * 60 + i64::from(value.second());
+    match dialect {
+        Dialect::Postgres => seconds * 1_000_000 + i64::from(value.subsec_nanosecond() / 1_000),
+        Dialect::Sqlite => seconds * 1_000_000_000 + i64::from(value.subsec_nanosecond()),
+    }
+}
+
+/// SQLite-only canonicalization for values whose storage
+/// spelling differs from the other side's declared type.
+/// Returns `None` when the value already canonicalizes by its
+/// own shape (the common same-type case).
+fn sqlite_cross_storage_key(
+    value: &Value,
+    parent_ty: ColumnType,
+    target_ty: ColumnType,
+) -> Option<CanonicalKey> {
+    let pair_has = |wanted: ColumnType| parent_ty == wanted || target_ty == wanted;
+    match value {
+        // Bool is integer 0/1 storage on SQLite.
+        Value::Bool(v) => Some(CanonicalKey::Numeric(NumericKey::from_i128(i128::from(*v)))),
+        Value::Text(text) => {
+            if pair_has(ColumnType::Uuid)
+                && let Ok(uuid) = text.parse::<Uuid>()
+            {
+                return Some(CanonicalKey::Uuid(uuid));
+            }
+            if pair_has(ColumnType::Timestamp)
+                && let Some(timestamp) = crate::dialect::parse_timestamp_text(text)
+            {
+                return Some(CanonicalKey::Timestamp(timestamp_key(
+                    timestamp,
+                    Dialect::Sqlite,
+                )));
+            }
+            if pair_has(ColumnType::Date)
+                && let Ok(date) = text.parse::<Date>()
+            {
+                return Some(CanonicalKey::Date(date));
+            }
+            if pair_has(ColumnType::Time)
+                && let Ok(time) = text.parse::<jiff::civil::Time>()
+            {
+                return Some(CanonicalKey::Time(time_key(time, Dialect::Sqlite)));
+            }
+            // A text spelling of a number against a numeric or
+            // bool column: column affinity converts it to the
+            // number for comparison/storage, so group by the
+            // number. (`001` and `1` are the same key there.)
+            let numeric_pair = [parent_ty, target_ty].iter().any(|ty| {
+                matches!(
+                    ty,
+                    ColumnType::Bool
+                        | ColumnType::I16
+                        | ColumnType::I32
+                        | ColumnType::I64
+                        | ColumnType::F32
+                        | ColumnType::F64
+                )
+            });
+            if numeric_pair {
+                if let Ok(int) = text.parse::<i64>() {
+                    return Some(CanonicalKey::Numeric(NumericKey::from_i128(i128::from(
+                        int,
+                    ))));
+                }
+                if let Ok(float) = text.parse::<f64>()
+                    && float.is_finite()
+                {
+                    return Some(CanonicalKey::Numeric(NumericKey::from_f64(float)));
+                }
+            }
+            None
+        }
+        _ => None,
     }
 }
 

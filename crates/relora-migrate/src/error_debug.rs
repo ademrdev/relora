@@ -158,6 +158,33 @@ impl Error {
                     ("name", format!("{name:?}")),
                 ],
             ),
+            Self::InvalidOptions { message } => {
+                ("InvalidOptions", vec![("message", format!("{message:?}"))])
+            }
+            Self::TransactionControl {
+                version,
+                name,
+                statement,
+            } => (
+                "TransactionControl",
+                vec![
+                    ("version", version.to_string()),
+                    ("name", format!("{name:?}")),
+                    ("statement", format!("{statement:?}")),
+                ],
+            ),
+            Self::ForeignKeyCheckFailed {
+                version,
+                name,
+                violations,
+            } => (
+                "ForeignKeyCheckFailed",
+                vec![
+                    ("version", version.to_string()),
+                    ("name", format!("{name:?}")),
+                    ("violations", violations.to_string()),
+                ],
+            ),
             Self::LockTimeout { timeout_ms } => {
                 ("LockTimeout", vec![("timeout_ms", timeout_ms.to_string())])
             }
@@ -175,6 +202,30 @@ impl Error {
                     ("source", "\"<redacted>\"".to_owned()),
                 ],
             ),
+            _ => self.debug_parts3(),
+        }
+    }
+
+    /// Variant name and sanitized fields for Debug output (part 3).
+    fn debug_parts3(&self) -> (&str, Vec<(&str, String)>) {
+        match self {
+            Self::SessionPragma {
+                version,
+                name,
+                pragma,
+            } => (
+                "SessionPragma",
+                vec![
+                    ("version", version.to_string()),
+                    ("name", format!("{name:?}")),
+                    ("pragma", format!("{pragma:?}")),
+                ],
+            ),
+            Self::InMemoryPoolTooSmall { max_connections } => (
+                "InMemoryPoolTooSmall",
+                vec![("max_connections", max_connections.to_string())],
+            ),
+            Self::InMemoryPrivateCache => ("InMemoryPrivateCache", Vec::new()),
             _ => ("Error", Vec::new()),
         }
     }
@@ -221,6 +272,7 @@ pub fn sanitized_detail(source: &sqlx::Error) -> String {
             }
             // Schema identifiers and cursor position cannot contain
             // data values; detail/message/hint can, so they stay out.
+            #[cfg(feature = "postgres")]
             if let Some(pg) = db
                 .as_error()
                 .downcast_ref::<sqlx::postgres::PgDatabaseError>()

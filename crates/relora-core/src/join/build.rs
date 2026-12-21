@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 use super::JoinState;
 use crate::condition::Condition;
+use crate::dialect::Dialect;
 use crate::error::{Error, Result};
 use crate::executor::Executor;
 use crate::model::Model;
@@ -106,6 +107,7 @@ impl<M: Model, N: Model> JoinState<M, N> {
     /// [`JoinSelect::Pairs`].
     pub(super) fn build(
         &self,
+        dialect: Dialect,
         select: JoinSelect,
         limit: Option<u64>,
     ) -> Result<(String, Vec<Value>)> {
@@ -142,7 +144,8 @@ impl<M: Model, N: Model> JoinState<M, N> {
         // Match filters and the right soft-delete scope live
         // in ON: they restrict which right rows match without
         // eliminating left rows on a left join.
-        let match_sql = Condition::write_all_qualified(&self.match_conditions, &mut params, "t1")?;
+        let match_sql =
+            Condition::write_all_qualified(dialect, &self.match_conditions, &mut params, "t1")?;
         if !match_sql.is_empty() {
             sql.push_str(" AND ");
             sql.push_str(&match_sql);
@@ -155,8 +158,10 @@ impl<M: Model, N: Model> JoinState<M, N> {
         // WHERE: left filters + left soft-delete scope, then
         // right filters. A right filter here eliminates
         // unmatched left rows on a left join, as in SQL.
-        let left_sql = Condition::write_all_qualified(&left_conditions, &mut params, "t0")?;
-        let right_sql = Condition::write_all_qualified(&self.right_conditions, &mut params, "t1")?;
+        let left_sql =
+            Condition::write_all_qualified(dialect, &left_conditions, &mut params, "t0")?;
+        let right_sql =
+            Condition::write_all_qualified(dialect, &self.right_conditions, &mut params, "t1")?;
         let mut filters = String::new();
         for part in [left_sql, right_sql] {
             if part.is_empty() {
@@ -181,22 +186,22 @@ impl<M: Model, N: Model> JoinState<M, N> {
                             sql.push_str(", ");
                         }
                         let qualifier = if term.right { "t1" } else { "t0" };
-                        sql.push_str(&term.order.to_sql_qualified(qualifier)?);
+                        sql.push_str(&term.order.to_sql_qualified(dialect, qualifier)?);
                     }
                 }
-                if let Some(limit) = limit {
-                    params.push(crate::sql::limit_value(limit)?);
-                    let _ = write!(sql, " LIMIT ${}", params.len());
-                }
-                if let Some(offset) = self.base.offset {
-                    params.push(crate::sql::limit_value(offset)?);
-                    let _ = write!(sql, " OFFSET ${}", params.len());
-                }
+                crate::sql::write_limit_offset(
+                    &mut sql,
+                    &mut params,
+                    dialect,
+                    limit,
+                    self.base.offset,
+                )?;
             }
             JoinSelect::Count => {}
             JoinSelect::Exists => {
                 params.push(Value::I64(1));
-                let _ = write!(sql, " LIMIT ${}", params.len());
+                sql.push_str(" LIMIT ");
+                dialect.write_placeholder(&mut sql, params.len());
             }
         }
         Ok((sql, params))
@@ -214,16 +219,19 @@ impl<M: Model, N: Model> JoinState<M, N> {
         executor: &impl Executor,
         limit: Option<u64>,
     ) -> Result<Vec<(M, Option<N>)>> {
-        let (sql, params) = self.build(JoinSelect::Pairs, limit)?;
+        let dialect = executor.dialect();
+        let (sql, params) = self.build(dialect, JoinSelect::Pairs, limit)?;
         let rows = executor
             .fetch_rows(crate::sql::Sql::from_generated(&sql), params)
             .await?;
-        rows.into_iter().map(decode_pair::<M, N>).collect()
+        rows.into_iter()
+            .map(|row| decode_pair::<M, N>(dialect, row))
+            .collect()
     }
 
     /// Counts joined pairs; ordering/limit/offset ignored.
     pub(super) async fn count_pairs(&self, executor: &impl Executor) -> Result<u64> {
-        let (sql, params) = self.build(JoinSelect::Count, None)?;
+        let (sql, params) = self.build(executor.dialect(), JoinSelect::Count, None)?;
         let count = executor
             .fetch_scalar_i64(crate::sql::Sql::from_generated(&sql), params)
             .await?;
@@ -237,7 +245,7 @@ impl<M: Model, N: Model> JoinState<M, N> {
 
     /// Whether at least one joined pair matches.
     pub(super) async fn exists_pair(&self, executor: &impl Executor) -> Result<bool> {
-        let (sql, params) = self.build(JoinSelect::Exists, None)?;
+        let (sql, params) = self.build(executor.dialect(), JoinSelect::Exists, None)?;
         Ok(executor
             .fetch_scalar_i64(crate::sql::Sql::from_generated(&sql), params)
             .await?
@@ -300,7 +308,10 @@ fn pair_column_list<M: Model, N: Model>(on: &[(&'static str, &'static str)]) -> 
 
 /// Decodes one fetched row into a pair; see
 /// [`JoinState::fetch_pairs`] for the `None` rule.
-fn decode_pair<M: Model, N: Model>(row: crate::executor::RawRow) -> Result<(M, Option<N>)> {
+fn decode_pair<M: Model, N: Model>(
+    dialect: Dialect,
+    row: crate::executor::RawRow,
+) -> Result<(M, Option<N>)> {
     let left_len = M::TABLE.columns.len();
     let right_len = N::TABLE.columns.len();
     let mut values = row.into_values();
@@ -320,11 +331,13 @@ fn decode_pair<M: Model, N: Model>(row: crate::executor::RawRow) -> Result<(M, O
         .pop()
         .ok_or_else(|| Error::decode(N::TABLE.name, "join row has no presence marker"))?;
     let present = match marker {
-        Value::Bool(true) => true,
+        // SQLite has no boolean storage class: the marker
+        // equality decodes as integer 1/0 there.
+        Value::Bool(true) | Value::I64(1) => true,
         // NULL: null-extended left-join row. `false` cannot
         // occur (a false equality does not match), but treat
         // it as absent rather than fabricating a row.
-        Value::Bool(false) | Value::Null => false,
+        Value::Bool(false) | Value::I64(0) | Value::Null => false,
         other => {
             return Err(Error::decode(
                 N::TABLE.name,
@@ -336,9 +349,16 @@ fn decode_pair<M: Model, N: Model>(row: crate::executor::RawRow) -> Result<(M, O
         }
     };
     let right_values = values.split_off(left_len);
-    let left = M::from_values(values)?;
+    let coerce = |table: &crate::meta::TableMeta, values: Vec<Value>| {
+        values
+            .into_iter()
+            .zip(table.columns.iter())
+            .map(|(value, column)| dialect.coerce_decoded(column, value))
+            .collect::<Result<Vec<_>>>()
+    };
+    let left = M::from_values(coerce(&M::TABLE, values)?)?;
     let right = if present {
-        Some(N::from_values(right_values)?)
+        Some(N::from_values(coerce(&N::TABLE, right_values)?)?)
     } else {
         None
     };

@@ -18,7 +18,7 @@ use std::marker::PhantomData;
 
 use crate::condition::{Condition, Order};
 use crate::model::Model;
-use crate::statement::Lock;
+use crate::statement::{Lock, LockOrigin};
 
 /// Soft-delete scope of a query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -187,9 +187,13 @@ impl<M: Model> Query<M> {
         self
     }
 
-    /// Locks matched rows `FOR UPDATE` until the transaction ends.
-    /// Only meaningful inside a transaction (outside one, the lock
-    /// is released as soon as the statement finishes). Applies to
+    /// Locks matched rows `FOR UPDATE` until the transaction ends
+    /// (Postgres only: on SQLite, which has no row locking, the
+    /// terminal returns [`crate::Error::InvalidQuery`] instead of
+    /// silently dropping the lock; use an immediate transaction
+    /// there). Only meaningful inside a transaction (outside one,
+    /// the lock is released as soon as the statement finishes).
+    /// Applies to
     /// `fetch_all`/`fetch_stream`/`fetch_one`/`fetch_optional`;
     /// `count`/`exists`
     /// ignore locking, and pagination and builder writes reject
@@ -200,6 +204,7 @@ impl<M: Model> Query<M> {
             update: true,
             skip_locked: self.lock.is_some_and(|lock| lock.skip_locked),
             no_wait: self.lock.is_some_and(|lock| lock.no_wait),
+            origin: LockOrigin::User,
         });
         self
     }
@@ -211,6 +216,7 @@ impl<M: Model> Query<M> {
             update: false,
             skip_locked: self.lock.is_some_and(|lock| lock.skip_locked),
             no_wait: self.lock.is_some_and(|lock| lock.no_wait),
+            origin: LockOrigin::User,
         });
         self
     }
@@ -224,6 +230,7 @@ impl<M: Model> Query<M> {
             update: true,
             skip_locked: false,
             no_wait: false,
+            origin: LockOrigin::User,
         });
         lock.skip_locked = true;
         self.lock = Some(lock);
@@ -239,6 +246,7 @@ impl<M: Model> Query<M> {
             update: true,
             skip_locked: false,
             no_wait: false,
+            origin: LockOrigin::User,
         });
         lock.no_wait = true;
         self.lock = Some(lock);

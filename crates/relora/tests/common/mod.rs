@@ -220,12 +220,28 @@ impl Executor for Stub {
             .lock()
             .unwrap()
             .push((sql.as_str().to_owned(), params));
-        let rows = self
-            .raw_rows
-            .lock()
-            .unwrap()
-            .pop_front()
-            .unwrap_or_default();
+        let rows = self.raw_rows.lock().unwrap().pop_front();
+        // `insert_many` reads RETURNING rows through
+        // `fetch_rows` (atomic batch hook); serve queued model
+        // rows positionally when no raw rows were queued.
+        let rows = rows.unwrap_or_else(|| {
+            self.model_rows
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|values| {
+                    RawRow::new(
+                        values
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, value)| (format!("c{i}"), value))
+                            .collect(),
+                    )
+                })
+                .collect()
+        });
         std::future::ready(Ok(rows))
     }
 }

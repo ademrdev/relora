@@ -4,8 +4,9 @@
 
 use std::marker::PhantomData;
 
-use super::{AggExpr, Aggregate, MinMax, Numeric};
+use super::{AggExpr, Aggregate, MinMax, Numeric, coerce_agg_value};
 use crate::condition::Condition;
+use crate::dialect::Dialect;
 use crate::error::{Error, Result};
 use crate::executor::Executor;
 use crate::model::{Column, Model};
@@ -44,7 +45,16 @@ impl<M: Model, O> AggregateQuery<M, O> {
     /// belong to the model or `only_trashed` on a model without
     /// a soft-delete column.
     pub fn to_sql(&self) -> Result<String> {
-        Ok(build_aggregate_sql(&self.query, self.expr)?.0)
+        self.to_sql_for(Dialect::Postgres)
+    }
+
+    /// Like [`AggregateQuery::to_sql`], rendering for `dialect`.
+    ///
+    /// # Errors
+    ///
+    /// See [`AggregateQuery::to_sql`].
+    pub fn to_sql_for(&self, dialect: Dialect) -> Result<String> {
+        Ok(build_aggregate_sql(dialect, &self.query, self.expr)?.0)
     }
 
     /// Runs the aggregate and returns its single value.
@@ -54,7 +64,8 @@ impl<M: Model, O> AggregateQuery<M, O> {
     /// Returns [`Error::InvalidQuery`] for an invalid query, or
     /// a database/decode error.
     pub async fn fetch(self, executor: &impl Executor) -> Result<O> {
-        let (sql, params) = build_aggregate_sql(&self.query, self.expr)?;
+        let dialect = executor.dialect();
+        let (sql, params) = build_aggregate_sql(dialect, &self.query, self.expr)?;
         let rows = executor
             .fetch_rows(crate::sql::Sql::from_generated(&sql), params)
             .await?;
@@ -72,7 +83,10 @@ impl<M: Model, O> AggregateQuery<M, O> {
         let value = values.next().ok_or_else(|| {
             Error::decode(self.expr.label(), "aggregate query returned no column")
         })?;
-        (self.decode)(value, self.expr.label())
+        (self.decode)(
+            coerce_agg_value::<M>(dialect, self.expr, value)?,
+            self.expr.label(),
+        )
     }
 }
 
@@ -80,6 +94,7 @@ impl<M: Model, O> AggregateQuery<M, O> {
 /// <filters + soft-delete scope>`, validating every referenced
 /// column against the model metadata.
 pub(crate) fn build_aggregate_sql<M: Model>(
+    dialect: Dialect,
     query: &Query<M>,
     expr: AggExpr,
 ) -> Result<(String, Vec<Value>)> {
@@ -91,10 +106,10 @@ pub(crate) fn build_aggregate_sql<M: Model>(
     let mut params = Vec::new();
     let mut sql = format!(
         "SELECT {} AS \"agg_value\" FROM {}",
-        expr.render_select()?,
+        expr.render_select_for(dialect)?,
         quote_ident(M::TABLE.name)?
     );
-    let filters = Condition::write_all(&conditions, &mut params)?;
+    let filters = Condition::write_all_for(dialect, &conditions, &mut params)?;
     if !filters.is_empty() {
         sql.push_str(" WHERE ");
         sql.push_str(&filters);

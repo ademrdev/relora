@@ -7,9 +7,25 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+keywords = ["orm", "cli", "migrations", "postgres", "sqlite"]
+categories = ["command-line-utilities", "database"]
 
 [lints]
 workspace = true
+
+[features]
+# Both backends by default. A SQLite-only build
+# (`--no-default-features --features sqlite`) pulls no
+# Postgres driver or TLS stack (and `check` is unavailable),
+# and vice versa.
+default = ["postgres", "sqlite"]
+postgres = [
+    "dep:relora-postgres",
+    "relora-migrate/postgres",
+    "sqlx/postgres",
+    "sqlx/tls-rustls-ring-webpki",
+]
+sqlite = ["dep:relora-sqlite", "relora-migrate/sqlite", "sqlx/sqlite-bundled"]
 
 [[bin]]
 name = "relora"
@@ -17,19 +33,18 @@ path = "src/main.rs"
 
 [dependencies]
 relora-core = { version = "0.0.1", path = "../relora-core" }
-relora-migrate = { version = "0.0.1", path = "../relora-migrate" }
-relora-postgres = { version = "0.0.1", path = "../relora-postgres" }
-sqlx = { version = "0.9", default-features = false, features = [
-    "runtime-tokio",
-    "tls-rustls-ring-webpki",
-    "postgres",
-] }
+relora-migrate = { version = "0.0.1", path = "../relora-migrate", default-features = false }
+relora-postgres = { version = "0.0.1", path = "../relora-postgres", optional = true }
+relora-sqlite = { version = "0.0.1", path = "../relora-sqlite", optional = true }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
-relora-core = { version = "0.0.1", path = "../relora-core" }
-relora-postgres = { version = "0.0.1", path = "../relora-postgres" }
+# No relora-core/relora-postgres here: the gated check_cli
+# test uses the normal dependencies (relora-postgres via
+# the postgres feature), so a SQLite-only build's dev
+# graph pulls no Postgres driver either (audit2 low).
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

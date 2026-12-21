@@ -58,6 +58,17 @@ jobs:
           cargo test -p relora --all-features --test postgres_include --test postgres_aggregates --test postgres_joins --test postgres_streaming
           cargo test -p relora-postgres --all-features --test transaction_polish --test transaction_timeout_cancel --test schema_check
           cargo test -p relora-cli --all-features --test check_cli
+      - name: Phase 5 SQLite tests (no service)
+        # SQLite parity/migration/CLI/test-db tests run against
+        # in-memory and temp-file databases; explicit targets so
+        # coverage cannot silently disappear. Also verifies the
+        # facade builds and tests SQLite-only.
+        run: |
+          cargo test -p relora-sqlite --test parity --test parity_relations --test lock_contention
+          cargo test -p relora-migrate --test sqlite --test sqlite_lock
+          cargo test -p relora-cli --test sqlite_cli
+          cargo test -p relora-test --lib sqlite
+          cargo test -p relora --no-default-features --features sqlite
       - name: Test (no default features)
         run: cargo test --workspace --no-default-features
       - name: Documentation

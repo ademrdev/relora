@@ -89,7 +89,10 @@ impl Database {
         &self.pool
     }
 
-    /// Closes the pool, waiting for in-flight queries to finish.
+    /// Closes the pool, waiting for in-flight queries to
+    /// finish. Idempotent: closing an already-closed handle
+    /// (or a clone of one) is a no-op. Clones share the pool:
+    /// closing through one clone closes it for all of them.
     pub async fn close(&self) {
         self.pool.close().await;
     }
@@ -322,6 +325,54 @@ impl Executor for Database {
     async fn fetch_rows<'a>(&'a self, sql: Sql<'a>, params: Vec<Value>) -> Result<Vec<RawRow>> {
         let mut conn = self.acquire().await?;
         fetch_rows_on(&mut conn, sql.as_str(), params).await
+    }
+
+    /// Atomic batch in a fresh transaction on one pinned
+    /// pooled connection: a failing statement rolls back the
+    /// whole batch (`insert_many` all-or-nothing).
+    #[tracing::instrument(skip_all, fields(statements = statements.len()))]
+    async fn fetch_rows_atomic<'a, V>(
+        &'a self,
+        statements: Vec<(OwnedSql, Vec<Value>)>,
+        validate: V,
+    ) -> Result<Vec<Vec<RawRow>>>
+    where
+        V: FnOnce(&[Vec<RawRow>]) -> Result<()> + Send + 'a,
+    {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|err| map_error("begin atomic batch", err))?;
+        let mut batches = Vec::with_capacity(statements.len());
+        let mut failure = None;
+        for (sql, params) in statements {
+            match fetch_rows_on(&mut tx, sql.as_str(), params).await {
+                Ok(rows) => batches.push(rows),
+                Err(err) => {
+                    failure = Some(err);
+                    break;
+                }
+            }
+        }
+        let failure = failure.or_else(|| validate(&batches).err());
+        match failure {
+            None => {
+                tx.commit()
+                    .await
+                    .map_err(|err| map_error("commit atomic batch", err))?;
+                Ok(batches)
+            }
+            Some(err) => {
+                if let Err(rollback_err) = tx.rollback().await {
+                    tracing::warn!(
+                        error = %map_error("roll back atomic batch", rollback_err),
+                        "atomic batch rollback failed; propagating original error"
+                    );
+                }
+                Err(err)
+            }
+        }
     }
 
     fn stream_models<M: Model + 'static>(

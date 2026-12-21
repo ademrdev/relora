@@ -2,20 +2,22 @@
 //!
 //! Conditions are built from typed column constants
 //! (`User::AGE.gt(18)`) and render to parameterized SQL: values are
-//! always bound as `$n` parameters, never interpolated. Identifiers
-//! come from model metadata and are quoted after validation.
+//! always bound parameters (`$n` on Postgres, `?` on SQLite),
+//! never interpolated. Identifiers come from model metadata and
+//! are quoted after validation.
 
-use std::fmt::Write as _;
-
+use crate::dialect::Dialect;
 use crate::error::{Error, Result};
 use crate::sql::quote_ident;
 use crate::value::Value;
 
-/// Bound-parameter budget for one statement's `IN` list, safely
-/// under Postgres' 65,535 parameter limit (the same budget bulk
-/// inserts use). Larger lists are [`Error::InvalidQuery`] at
-/// render time instead of a driver/protocol error at execution;
-/// chunk the list or use a join against a temp table.
+/// Bound-parameter budget for one statement's `IN` list on
+/// Postgres, safely under its 65,535 parameter limit (the same
+/// budget bulk inserts use; SQLite's budget is lower, see
+/// [`Dialect::max_params`]). Larger lists are
+/// [`Error::InvalidQuery`] at render time instead of a
+/// driver/protocol error at execution; chunk the list or use a
+/// join against a temp table.
 pub(crate) const MAX_IN_PARAMS: usize = 60_000;
 
 /// Comparison operator for a [`Condition::Comparison`].
@@ -36,7 +38,9 @@ pub enum Op {
     Le,
     /// `LIKE`
     Like,
-    /// `ILIKE` (case-insensitive, Postgres).
+    /// `ILIKE` (case-insensitive; native on Postgres, rendered
+    /// as `LOWER(col) LIKE LOWER(?)` on SQLite, which folds
+    /// ASCII only).
     ILike,
 }
 
@@ -131,7 +135,22 @@ impl Condition {
     /// identifier in the metadata, or an `IN` list that would push
     /// the statement past the bound-parameter budget.
     pub fn write_sql(&self, out: &mut String, params: &mut Vec<Value>) -> Result<()> {
-        self.write_sql_qualified(out, params, None)
+        self.write_sql_for(Dialect::Postgres, out, params)
+    }
+
+    /// Like [`Condition::write_sql`], rendering placeholders and
+    /// operators for `dialect`.
+    ///
+    /// # Errors
+    ///
+    /// See [`Condition::write_sql`].
+    pub fn write_sql_for(
+        &self,
+        dialect: Dialect,
+        out: &mut String,
+        params: &mut Vec<Value>,
+    ) -> Result<()> {
+        self.write_sql_qualified(dialect, out, params, None)
     }
 
     /// Like [`Condition::write_sql`], but every column reference
@@ -141,6 +160,7 @@ impl Condition {
     /// quoted like any identifier.
     pub(crate) fn write_sql_qualified(
         &self,
+        dialect: Dialect,
         out: &mut String,
         params: &mut Vec<Value>,
         qualifier: Option<&str>,
@@ -169,18 +189,7 @@ impl Condition {
                 Ok(())
             }
             Self::Comparison { column, op, value } => {
-                write_qualified_column(out, qualifier, column)?;
-                out.push(' ');
-                out.push_str(op.as_sql());
-                params.push(value.clone());
-                let _ = write!(out, " ${}", params.len());
-                // Explicit escape character (Postgres' default is
-                // also backslash) so escaped LIKE helpers and raw
-                // patterns share one documented rule.
-                if matches!(op, Op::Like | Op::ILike) {
-                    out.push_str(" ESCAPE '\\'");
-                }
-                Ok(())
+                write_comparison(dialect, out, params, qualifier, column, *op, value)
             }
             Self::IsNull { column, negated } => {
                 write_qualified_column(out, qualifier, column)?;
@@ -197,10 +206,11 @@ impl Condition {
                 // `in_list([Some(x), None])` matches NULL rows too.
                 let has_null = values.iter().any(Value::is_null);
                 let bound: Vec<&Value> = values.iter().filter(|v| !v.is_null()).collect();
-                if params.len() + bound.len() > MAX_IN_PARAMS {
+                if params.len() + bound.len() > dialect.max_params() {
                     return Err(Error::invalid_query(format!(
-                        "in_list of {} values exceeds the {MAX_IN_PARAMS} bound-parameter budget; chunk the list",
-                        bound.len()
+                        "in_list of {} values exceeds the {} bound-parameter budget; chunk the list",
+                        bound.len(),
+                        dialect.max_params()
                     )));
                 }
                 if bound.is_empty() {
@@ -218,7 +228,7 @@ impl Condition {
                         out.push_str(", ");
                     }
                     params.push((*value).clone());
-                    let _ = write!(out, "${}", params.len());
+                    dialect.write_placeholder(out, params.len());
                 }
                 out.push(')');
                 if has_null {
@@ -230,23 +240,23 @@ impl Condition {
             }
             Self::And(left, right) => {
                 out.push('(');
-                left.write_sql_qualified(out, params, qualifier)?;
+                left.write_sql_qualified(dialect, out, params, qualifier)?;
                 out.push_str(" AND ");
-                right.write_sql_qualified(out, params, qualifier)?;
+                right.write_sql_qualified(dialect, out, params, qualifier)?;
                 out.push(')');
                 Ok(())
             }
             Self::Or(left, right) => {
                 out.push('(');
-                left.write_sql_qualified(out, params, qualifier)?;
+                left.write_sql_qualified(dialect, out, params, qualifier)?;
                 out.push_str(" OR ");
-                right.write_sql_qualified(out, params, qualifier)?;
+                right.write_sql_qualified(dialect, out, params, qualifier)?;
                 out.push(')');
                 Ok(())
             }
             Self::Not(inner) => {
                 out.push_str("(NOT ");
-                inner.write_sql_qualified(out, params, qualifier)?;
+                inner.write_sql_qualified(dialect, out, params, qualifier)?;
                 out.push(')');
                 Ok(())
             }
@@ -260,12 +270,25 @@ impl Condition {
     ///
     /// Returns [`crate::Error::InvalidQuery`] for invalid identifiers.
     pub fn write_all(conditions: &[Condition], params: &mut Vec<Value>) -> Result<String> {
+        Self::write_all_for(Dialect::Postgres, conditions, params)
+    }
+
+    /// Like [`Condition::write_all`], rendering for `dialect`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidQuery`] for invalid identifiers.
+    pub fn write_all_for(
+        dialect: Dialect,
+        conditions: &[Condition],
+        params: &mut Vec<Value>,
+    ) -> Result<String> {
         let mut out = String::new();
         for (i, condition) in conditions.iter().enumerate() {
             if i > 0 {
                 out.push_str(" AND ");
             }
-            condition.write_sql(&mut out, params)?;
+            condition.write_sql_for(dialect, &mut out, params)?;
         }
         Ok(out)
     }
@@ -276,6 +299,7 @@ impl Condition {
     /// every column reference (see
     /// [`Condition::write_sql_qualified`]).
     pub(crate) fn write_all_qualified(
+        dialect: Dialect,
         conditions: &[Condition],
         params: &mut Vec<Value>,
         qualifier: &str,
@@ -285,10 +309,54 @@ impl Condition {
             if i > 0 {
                 out.push_str(" AND ");
             }
-            condition.write_sql_qualified(&mut out, params, Some(qualifier))?;
+            condition.write_sql_qualified(dialect, &mut out, params, Some(qualifier))?;
         }
         Ok(out)
     }
+}
+
+/// Renders one `"column" <op> placeholder` comparison. SQLite
+/// has no `ILIKE`, so it folds both sides with `LOWER`
+/// (ASCII-only folding; documented). `LIKE` itself is
+/// case-sensitive there because the SQLite backend sets
+/// `case_sensitive_like=ON`, matching Postgres.
+fn write_comparison(
+    dialect: Dialect,
+    out: &mut String,
+    params: &mut Vec<Value>,
+    qualifier: Option<&str>,
+    column: &str,
+    op: Op,
+    value: &Value,
+) -> Result<()> {
+    let ilike_sqlite = op == Op::ILike && dialect == Dialect::Sqlite;
+    if ilike_sqlite {
+        out.push_str("LOWER(");
+    }
+    write_qualified_column(out, qualifier, column)?;
+    if ilike_sqlite {
+        out.push(')');
+    }
+    out.push(' ');
+    out.push_str(if ilike_sqlite { "LIKE" } else { op.as_sql() });
+    if ilike_sqlite {
+        out.push_str(" LOWER(");
+    }
+    params.push(value.clone());
+    if !ilike_sqlite {
+        out.push(' ');
+    }
+    dialect.write_placeholder(out, params.len());
+    if ilike_sqlite {
+        out.push(')');
+    }
+    // Explicit escape character (Postgres' default is also
+    // backslash) so escaped LIKE helpers and raw patterns share
+    // one documented rule.
+    if matches!(op, Op::Like | Op::ILike) {
+        out.push_str(" ESCAPE '\\'");
+    }
+    Ok(())
 }
 
 /// Writes `"column"` or `"qualifier"."column"`, validating and

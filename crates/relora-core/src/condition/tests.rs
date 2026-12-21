@@ -182,3 +182,21 @@ fn order_renders() {
     };
     assert_eq!(order.to_sql().unwrap(), "\"created_at\" DESC");
 }
+
+#[test]
+fn sqlite_ilike_lowers_both_sides() {
+    let mut params = Vec::new();
+    let mut out = String::new();
+    cmp("email", Op::ILike, Value::Text("%@EXAMPLE.com".to_owned()))
+        .write_sql_for(Dialect::Sqlite, &mut out, &mut params)
+        .unwrap();
+    assert_eq!(out, "LOWER(\"email\") LIKE LOWER(?) ESCAPE '\\'");
+    assert_eq!(params.len(), 1);
+    // Postgres rendering is unchanged.
+    let mut params = Vec::new();
+    let mut out = String::new();
+    cmp("email", Op::ILike, Value::Text("%@EXAMPLE.com".to_owned()))
+        .write_sql(&mut out, &mut params)
+        .unwrap();
+    assert_eq!(out, "\"email\" ILIKE $1 ESCAPE '\\'");
+}

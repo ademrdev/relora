@@ -211,8 +211,14 @@ async fn insert_many_empty_multirow_and_chunking() {
 
     // 1,001 rows chunk into 1,000 + 1 statements.
     let stub = Stub::default();
-    stub.queue_users(&[]);
-    stub.queue_users(&[]);
+    // Queue one RETURNING row per supplied row (1000 + 1):
+    // insert_many validates the count inside the atomic
+    // boundary (audit2 medium).
+    let returned: Vec<User> = (0..1001)
+        .map(|i| sample_user(i + 1, &format!("u{i}@x.io"), 18))
+        .collect();
+    stub.queue_users(&returned[..1000]);
+    stub.queue_users(&returned[1000..]);
     let rows: Vec<NewUser> = (0..1001).map(|i| new_user(&format!("u{i}@x.io"))).collect();
     User::insert_many(&stub, rows).await.unwrap();
     assert_eq!(stub.call_count(), 2);

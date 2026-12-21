@@ -7,6 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+keywords = ["orm", "postgres", "sqlx", "async", "database"]
+categories = ["database"]
 
 [lints]
 workspace = true

@@ -1,14 +1,15 @@
 //! SQL generation primitives shared by the builder and Active
 //! Record layers.
 //!
-//! All values are bound as `$n` parameters; identifiers are
-//! validated and double-quoted. These functions are pure: same
-//! inputs, same SQL and parameter list, which keeps them unit
-//! testable without a database.
-
-use std::fmt::Write as _;
+//! All values are bound parameters (`$n` on Postgres, `?` on
+//! SQLite); identifiers are validated and double-quoted. These
+//! functions are pure: same inputs, same SQL and parameter list,
+//! which keeps them unit testable without a database. The plain
+//! names render Postgres; the `_for` variants take a
+//! [`Dialect`].
 
 use crate::condition::{Condition, Order};
+use crate::dialect::Dialect;
 use crate::error::{Error, Result};
 use crate::meta::TableMeta;
 use crate::value::Value;
@@ -91,13 +92,31 @@ pub fn select_sql(
     limit: Option<u64>,
     offset: Option<u64>,
 ) -> Result<(String, Vec<Value>)> {
+    select_sql_for(Dialect::Postgres, table, conditions, order, limit, offset)
+}
+
+/// Like [`select_sql`], rendering for `dialect`. SQLite requires
+/// a `LIMIT` before `OFFSET`, so an offset without a limit
+/// renders `LIMIT -1 OFFSET ?` there.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidQuery`] for invalid identifiers.
+pub fn select_sql_for(
+    dialect: Dialect,
+    table: &TableMeta,
+    conditions: &[Condition],
+    order: &[Order],
+    limit: Option<u64>,
+    offset: Option<u64>,
+) -> Result<(String, Vec<Value>)> {
     let mut params: Vec<Value> = Vec::new();
     let mut sql = format!(
         "SELECT {} FROM {}",
         column_list(table)?,
         quote_ident(table.name)?
     );
-    let filters = Condition::write_all(conditions, &mut params)?;
+    let filters = Condition::write_all_for(dialect, conditions, &mut params)?;
     if !filters.is_empty() {
         sql.push_str(" WHERE ");
         sql.push_str(&filters);
@@ -108,18 +127,40 @@ pub fn select_sql(
             if i > 0 {
                 sql.push_str(", ");
             }
-            sql.push_str(&term.to_sql()?);
+            sql.push_str(&term.to_sql_for(dialect)?);
         }
     }
+    write_limit_offset(&mut sql, &mut params, dialect, limit, offset)?;
+    Ok((sql, params))
+}
+
+/// Appends bound `LIMIT`/`OFFSET` for `dialect`. SQLite rejects
+/// `OFFSET` without `LIMIT`, so it gets `LIMIT -1` (no limit)
+/// there; Postgres renders exactly what was asked for.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidQuery`] when a value exceeds `i64`.
+pub(crate) fn write_limit_offset(
+    sql: &mut String,
+    params: &mut Vec<Value>,
+    dialect: Dialect,
+    limit: Option<u64>,
+    offset: Option<u64>,
+) -> Result<()> {
     if let Some(limit) = limit {
         params.push(limit_value(limit)?);
-        let _ = write!(sql, " LIMIT ${}", params.len());
+        sql.push_str(" LIMIT ");
+        dialect.write_placeholder(sql, params.len());
+    } else if offset.is_some() && dialect == Dialect::Sqlite {
+        sql.push_str(" LIMIT -1");
     }
     if let Some(offset) = offset {
         params.push(limit_value(offset)?);
-        let _ = write!(sql, " OFFSET ${}", params.len());
+        sql.push_str(" OFFSET ");
+        dialect.write_placeholder(sql, params.len());
     }
-    Ok((sql, params))
+    Ok(())
 }
 
 /// Converts a limit/offset to a bindable `i64`, rejecting overflow.
@@ -144,6 +185,22 @@ pub fn insert_sql(
     values: &[(&'static str, Value)],
     returning: bool,
 ) -> Result<(String, Vec<Value>)> {
+    insert_sql_for(Dialect::Postgres, table, values, returning)
+}
+
+/// Like [`insert_sql`], rendering for `dialect` (`RETURNING` is
+/// supported by both Postgres and SQLite >= 3.35).
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidQuery`] for invalid or duplicate
+/// identifiers, or a column that does not belong to `table`.
+pub fn insert_sql_for(
+    dialect: Dialect,
+    table: &TableMeta,
+    values: &[(&'static str, Value)],
+    returning: bool,
+) -> Result<(String, Vec<Value>)> {
     check_unique_columns(values)?;
     check_columns_belong(table, values)?;
     let mut sql = format!("INSERT INTO {}", quote_ident(table.name)?);
@@ -164,7 +221,7 @@ pub fn insert_sql(
                 sql.push_str(", ");
             }
             params.push(value.clone());
-            let _ = write!(sql, "${}", params.len());
+            dialect.write_placeholder(&mut sql, params.len());
         }
         sql.push(')');
     }
@@ -192,6 +249,23 @@ pub fn update_sql(
     conditions: &[Condition],
     returning: bool,
 ) -> Result<(String, Vec<Value>)> {
+    update_sql_for(Dialect::Postgres, table, sets, conditions, returning)
+}
+
+/// Like [`update_sql`], rendering for `dialect`.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidQuery`] when there is nothing to set, or
+/// for invalid or duplicate identifiers, or a column that does not
+/// belong to `table`.
+pub fn update_sql_for(
+    dialect: Dialect,
+    table: &TableMeta,
+    sets: &[(&'static str, Value)],
+    conditions: &[Condition],
+    returning: bool,
+) -> Result<(String, Vec<Value>)> {
     if sets.is_empty() {
         return Err(Error::invalid_query("update has no fields to set"));
     }
@@ -205,9 +279,10 @@ pub fn update_sql(
         }
         sql.push_str(&quote_ident(name)?);
         params.push(value.clone());
-        let _ = write!(sql, " = ${}", params.len());
+        sql.push_str(" = ");
+        dialect.write_placeholder(&mut sql, params.len());
     }
-    let filters = Condition::write_all(conditions, &mut params)?;
+    let filters = Condition::write_all_for(dialect, conditions, &mut params)?;
     if !filters.is_empty() {
         sql.push_str(" WHERE ");
         sql.push_str(&filters);
@@ -230,9 +305,23 @@ pub fn delete_sql(
     conditions: &[Condition],
     returning: bool,
 ) -> Result<(String, Vec<Value>)> {
+    delete_sql_for(Dialect::Postgres, table, conditions, returning)
+}
+
+/// Like [`delete_sql`], rendering for `dialect`.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidQuery`] for invalid identifiers.
+pub fn delete_sql_for(
+    dialect: Dialect,
+    table: &TableMeta,
+    conditions: &[Condition],
+    returning: bool,
+) -> Result<(String, Vec<Value>)> {
     let mut params: Vec<Value> = Vec::new();
     let mut sql = format!("DELETE FROM {}", quote_ident(table.name)?);
-    let filters = Condition::write_all(conditions, &mut params)?;
+    let filters = Condition::write_all_for(dialect, conditions, &mut params)?;
     if !filters.is_empty() {
         sql.push_str(" WHERE ");
         sql.push_str(&filters);

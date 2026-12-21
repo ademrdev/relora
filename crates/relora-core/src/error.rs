@@ -154,9 +154,11 @@ pub enum Error {
     #[error("deadlock detected; retry the transaction [SQLSTATE 40P01]")]
     Deadlock,
 
-    /// A lock could not be acquired without waiting (SQLSTATE
-    /// 55P03, e.g. `NOWAIT` row locking).
-    #[error("could not acquire lock without waiting [SQLSTATE 55P03]")]
+    /// A lock could not be acquired within the configured wait:
+    /// Postgres SQLSTATE 55P03 (e.g. `NOWAIT` row locking or a
+    /// `lock_timeout` expiry), or SQLite `SQLITE_BUSY` /
+    /// `SQLITE_LOCKED` past `busy_timeout`. Retryable.
+    #[error("could not acquire lock within the configured timeout; retry the operation")]
     LockTimeout,
 
     /// The statement exceeded the configured statement timeout

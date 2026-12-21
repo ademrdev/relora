@@ -3,6 +3,7 @@
 //! isolation, DDL + embedded/dir migrations, factories, recording
 //! assertions, rollback, truncate, cleanup, and the safety guard.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(feature = "postgres")]
 
 use relora_core::{AssertSqlSafe, Executor as _, Value};
 use relora_macros::Model;

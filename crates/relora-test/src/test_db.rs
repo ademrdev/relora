@@ -331,6 +331,17 @@ impl Executor for TestDb {
         self.db.fetch_rows(sql, params).await
     }
 
+    async fn fetch_rows_atomic<'a, V>(
+        &'a self,
+        statements: Vec<(OwnedSql, Vec<Value>)>,
+        validate: V,
+    ) -> relora_core::Result<Vec<Vec<RawRow>>>
+    where
+        V: FnOnce(&[Vec<RawRow>]) -> relora_core::Result<()> + Send + 'a,
+    {
+        self.db.fetch_rows_atomic(statements, validate).await
+    }
+
     fn stream_models<M: Model + 'static>(
         &self,
         sql: OwnedSql,

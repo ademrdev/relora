@@ -1,5 +1,6 @@
 //! [`Order`] and [`Direction`]: typed `ORDER BY` terms.
 
+use crate::dialect::Dialect;
 use crate::error::Result;
 use crate::sql::quote_ident;
 
@@ -40,21 +41,46 @@ impl Order {
     ///
     /// Returns [`crate::Error::InvalidQuery`] for an invalid identifier.
     pub fn to_sql(&self) -> Result<String> {
+        self.to_sql_for(Dialect::Postgres)
+    }
+
+    /// Renders for `dialect`. SQLite sorts NULLs first on `ASC`
+    /// (Postgres: last), so the SQLite rendering spells out
+    /// `NULLS LAST` / `NULLS FIRST` to keep ordering semantics
+    /// identical across backends.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::InvalidQuery`] for an invalid identifier.
+    pub fn to_sql_for(&self, dialect: Dialect) -> Result<String> {
         Ok(format!(
-            "{} {}",
+            "{} {}{}",
             quote_ident(self.column)?,
-            self.direction.as_sql()
+            self.direction.as_sql(),
+            null_ordering(dialect, self.direction)
         ))
     }
 
     /// Renders `"qualifier"."column" ASC|DESC` for join
     /// statements (see [`Condition::write_sql_qualified`]).
-    pub(crate) fn to_sql_qualified(self, qualifier: &str) -> Result<String> {
+    pub(crate) fn to_sql_qualified(self, dialect: Dialect, qualifier: &str) -> Result<String> {
         Ok(format!(
-            "{}.{} {}",
+            "{}.{} {}{}",
             quote_ident(qualifier)?,
             quote_ident(self.column)?,
-            self.direction.as_sql()
+            self.direction.as_sql(),
+            null_ordering(dialect, self.direction)
         ))
+    }
+}
+
+/// Explicit NULL ordering clause matching Postgres defaults, for
+/// dialects whose defaults differ (SQLite). Empty on Postgres so
+/// its rendering is unchanged.
+const fn null_ordering(dialect: Dialect, direction: Direction) -> &'static str {
+    match (dialect, direction) {
+        (Dialect::Sqlite, Direction::Asc) => " NULLS LAST",
+        (Dialect::Sqlite, Direction::Desc) => " NULLS FIRST",
+        (Dialect::Postgres, _) => "",
     }
 }

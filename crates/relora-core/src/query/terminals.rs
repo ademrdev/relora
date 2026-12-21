@@ -3,6 +3,7 @@
 //! helpers they (and joins/aggregates) use.
 
 use crate::condition::{Condition, Order};
+use crate::dialect::Dialect;
 use crate::error::{Error, Result};
 use crate::executor::{Executor, ModelStream};
 use crate::model::Model;
@@ -24,7 +25,17 @@ impl<M: Model> Query<M> {
     /// belong to the model, `only_trashed` on a model without a
     /// soft-delete column, or conflicting lock flags.
     pub fn to_sql(&self) -> Result<String> {
-        let (sql, _) = self.build_select(self.limit, self.offset, &self.order)?;
+        self.to_sql_for(Dialect::Postgres)
+    }
+
+    /// Like [`Query::to_sql`], rendering for `dialect` (for
+    /// example `Dialect::Sqlite` placeholders and NULL ordering).
+    ///
+    /// # Errors
+    ///
+    /// See [`Query::to_sql`]; also row locking on SQLite.
+    pub fn to_sql_for(&self, dialect: Dialect) -> Result<String> {
+        let (sql, _) = self.build_select_for(dialect, self.limit, self.offset, &self.order)?;
         Ok(sql)
     }
 
@@ -35,7 +46,8 @@ impl<M: Model> Query<M> {
     /// Returns [`Error::InvalidQuery`] for an invalid query (see
     /// [`Query::to_sql`]) or a database/decode error.
     pub async fn fetch_all(self, executor: &impl Executor) -> Result<Vec<M>> {
-        let (sql, params) = self.build_select(self.limit, self.offset, &self.order)?;
+        let (sql, params) =
+            self.build_select_for(executor.dialect(), self.limit, self.offset, &self.order)?;
         executor
             .fetch_models(crate::sql::Sql::from_generated(&sql), params)
             .await
@@ -104,7 +116,8 @@ impl<M: Model> Query<M> {
     where
         M: 'static,
     {
-        let (sql, params) = self.build_select(self.limit, self.offset, &self.order)?;
+        let (sql, params) =
+            self.build_select_for(executor.dialect(), self.limit, self.offset, &self.order)?;
         Ok(executor.stream_models(crate::sql::OwnedSql::from_generated(sql), params))
     }
 
@@ -120,8 +133,12 @@ impl<M: Model> Query<M> {
     /// [`Error::MultipleRows`] when more than one row does, or
     /// [`Error::InvalidQuery`] for an invalid query.
     pub async fn fetch_one(self, executor: &impl Executor) -> Result<M> {
-        let (sql, params) =
-            self.build_select(Some(Self::single_limit()), self.offset, &self.order)?;
+        let (sql, params) = self.build_select_for(
+            executor.dialect(),
+            Some(Self::single_limit()),
+            self.offset,
+            &self.order,
+        )?;
         executor
             .fetch_one_model(crate::sql::Sql::from_generated(&sql), params)
             .await
@@ -136,8 +153,12 @@ impl<M: Model> Query<M> {
     /// Returns [`Error::MultipleRows`] when more than one row
     /// matches, or [`Error::InvalidQuery`] for an invalid query.
     pub async fn fetch_optional(self, executor: &impl Executor) -> Result<Option<M>> {
-        let (sql, params) =
-            self.build_select(Some(Self::single_limit()), self.offset, &self.order)?;
+        let (sql, params) = self.build_select_for(
+            executor.dialect(),
+            Some(Self::single_limit()),
+            self.offset,
+            &self.order,
+        )?;
         executor
             .fetch_optional_model(crate::sql::Sql::from_generated(&sql), params)
             .await
@@ -152,7 +173,7 @@ impl<M: Model> Query<M> {
     /// database error.
     pub async fn count(self, executor: &impl Executor) -> Result<u64> {
         let conditions = self.effective_conditions()?;
-        let (sql, params) = count_sql(&M::TABLE, &conditions)?;
+        let (sql, params) = count_sql(executor.dialect(), &M::TABLE, &conditions)?;
         let count = executor
             .fetch_scalar_i64(crate::sql::Sql::from_generated(&sql), params)
             .await?;
@@ -173,7 +194,7 @@ impl<M: Model> Query<M> {
     /// database error.
     pub async fn exists(self, executor: &impl Executor) -> Result<bool> {
         let conditions = self.effective_conditions()?;
-        let (sql, params) = exists_sql(&M::TABLE, &conditions)?;
+        let (sql, params) = exists_sql(executor.dialect(), &M::TABLE, &conditions)?;
         Ok(executor
             .fetch_scalar_i64(crate::sql::Sql::from_generated(&sql), params)
             .await?
@@ -200,7 +221,13 @@ impl<M: Model> Query<M> {
         let mut assignments = param_assignments(M::update_values(&update));
         assignments.extend(bump_assignments(&M::TABLE));
         let conditions = self.effective_conditions()?;
-        let (sql, params) = update_assignments_sql(&M::TABLE, &assignments, &conditions, false)?;
+        let (sql, params) = update_assignments_sql(
+            executor.dialect(),
+            &M::TABLE,
+            &assignments,
+            &conditions,
+            false,
+        )?;
         executor
             .execute(crate::sql::Sql::from_generated(&sql), params)
             .await
@@ -226,14 +253,20 @@ impl<M: Model> Query<M> {
             }
             let mut assignments = vec![Assignment::Now(column.name)];
             assignments.extend(bump_assignments(&M::TABLE));
-            let (sql, params) =
-                update_assignments_sql(&M::TABLE, &assignments, &conditions, false)?;
+            let (sql, params) = update_assignments_sql(
+                executor.dialect(),
+                &M::TABLE,
+                &assignments,
+                &conditions,
+                false,
+            )?;
             executor
                 .execute(crate::sql::Sql::from_generated(&sql), params)
                 .await
         } else {
             validate_query_columns(&M::TABLE, &conditions, &[])?;
-            let (sql, params) = crate::sql::delete_sql(&M::TABLE, &conditions, false)?;
+            let (sql, params) =
+                crate::sql::delete_sql_for(executor.dialect(), &M::TABLE, &conditions, false)?;
             executor
                 .execute(crate::sql::Sql::from_generated(&sql), params)
                 .await
@@ -256,7 +289,8 @@ impl<M: Model> Query<M> {
         self.check_write("force_delete")?;
         let conditions = self.effective_conditions()?;
         validate_query_columns(&M::TABLE, &conditions, &[])?;
-        let (sql, params) = crate::sql::delete_sql(&M::TABLE, &conditions, false)?;
+        let (sql, params) =
+            crate::sql::delete_sql_for(executor.dialect(), &M::TABLE, &conditions, false)?;
         executor
             .execute(crate::sql::Sql::from_generated(&sql), params)
             .await
@@ -315,14 +349,16 @@ impl<M: Model> Query<M> {
 
     /// Builds the `SELECT` for the given limit/offset/order,
     /// applying filters, soft-delete scope, and locking.
-    pub(crate) fn build_select(
+    pub(crate) fn build_select_for(
         &self,
+        dialect: Dialect,
         limit: Option<u64>,
         offset: Option<u64>,
         order: &[Order],
     ) -> Result<(String, Vec<Value>)> {
         let conditions = self.effective_conditions()?;
         select_locked_sql(
+            dialect,
             &M::TABLE,
             &SelectSpec {
                 conditions: &conditions,

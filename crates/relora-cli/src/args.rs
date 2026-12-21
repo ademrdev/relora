@@ -16,8 +16,8 @@ MIGRATE COMMANDS:
     new <name>     Create a new paired migration in --dir
     run            Apply pending migrations
     revert         Revert applied migrations (--steps N, default 1)
-    status         Show applied and pending migrations
-    validate       Validate applied state against migration files
+    status         Show applied and pending migrations (read-only)
+    validate       Validate applied state against migration files (read-only)
     repair         Repair checksum mismatches (requires --reason)
 
 CHECK:
@@ -28,7 +28,9 @@ CHECK:
 
 OPTIONS:
     --dir <path>            Migrations directory (default: ./migrations)
-    --database-url <url>    Postgres URL (default: $DATABASE_URL)
+    --database-url <url>    Postgres or SQLite URL (sqlite:app.db;
+                            default: $DATABASE_URL). check is
+                            Postgres-only
     --allow-out-of-order    Allow pending migrations older than applied
     --steps <n>             Revert steps (default: 1)
     --reason <text>         Repair reason (required for repair)

@@ -9,6 +9,7 @@ use std::pin::Pin;
 
 use super::load_relation_slots;
 use super::validate::validate_relation;
+use crate::dialect::Dialect;
 use crate::error::{Error, Result};
 use crate::executor::{Executor, RawRow};
 use crate::loaded::RelationSlot;
@@ -19,11 +20,14 @@ use crate::value::Value;
 /// An [`Executor`] erased to its raw-row fetch, so loaders for
 /// different target models can live in one `IncludeQuery`
 /// without the executor type appearing in its signature.
-/// `fetch_models` is exactly `fetch_rows` plus
-/// `Model::from_values` in the Postgres backend, so decoding
-/// semantics are unchanged. Not public API.
+/// Rows decode through `Model::from_values` after dialect
+/// coercion (identity on Postgres, storage-class mapping on
+/// SQLite), matching `fetch_models` semantics. Not public API.
 #[doc(hidden)]
 pub trait ErasedExecutor: Send + Sync {
+    /// The executor's SQL dialect, so relation loading renders
+    /// and decodes for the right backend.
+    fn dialect_erased(&self) -> Dialect;
     /// Runs `sql` with bound `params`, returning raw rows.
     fn fetch_rows_erased<'a>(
         &'a self,
@@ -33,6 +37,10 @@ pub trait ErasedExecutor: Send + Sync {
 }
 
 impl<E: Executor> ErasedExecutor for E {
+    fn dialect_erased(&self) -> Dialect {
+        self.dialect()
+    }
+
     fn fetch_rows_erased<'a>(
         &'a self,
         sql: String,

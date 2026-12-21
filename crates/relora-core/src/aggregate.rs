@@ -61,11 +61,45 @@
 //! `i64` boundary: the exact `numeric` sum is decoded into
 //! `i128` (overflow past `i128` would need ~2^64 maximal rows
 //! and is a decode error, never truncation).
+//!
+//! # SQLite differences (same result types, different limits)
+//!
+//! The table above is the Postgres truth; on SQLite the same
+//! Rust types are returned, but the database computes in
+//! storage classes, so:
+//!
+//! - `sum` over any integer column is SQLite's `SUM`, exact
+//!   `i64` arithmetic that **errors on overflow** instead of
+//!   widening. An `i64` column's sum therefore comes back as
+//!   `Option<i128>` holding an `i64`-range value, and a sum
+//!   past `i64::MAX` is a database error, never a wrapped or
+//!   truncated result. (Postgres returns the exact wider sum.)
+//! - `avg` is SQLite's `AVG`, computed in `f64` (`REAL`) from
+//!   the start — an approximation, like the Postgres cast, but
+//!   without an exact intermediate.
+//! - Float `sum`/`avg` follow SQLite `REAL` arithmetic; NaN
+//!   cannot be stored (binding it is an encode error), and
+//!   infinities behave as SQLite `REAL` infinities.
+//! - `min`/`max` and `count_distinct` compare stored values:
+//!   text-stored types (timestamps, UUIDs, JSON) compare by
+//!   their stored spelling under the column's collation
+//!   (default `BINARY`). Relora's fixed-width timestamp text
+//!   sorts chronologically and its UUID/JSON spellings are
+//!   canonical, so Relora-written values behave as on
+//!   Postgres; externally written spellings (upper-case UUIDs,
+//!   reordered JSON keys, `CURRENT_TIMESTAMP` timestamps) can
+//!   order/count differently. See the `relora-sqlite` crate
+//!   docs for the spelling rules.
+//! - A `HAVING` threshold for an `i64` sum is an `i128`; on
+//!   SQLite a threshold outside `i64` range compares as `REAL`
+//!   and is therefore approximate near the boundary (the sum
+//!   itself can never exceed `i64` there, see above).
 
 use std::fmt::Write as _;
 use std::marker::PhantomData;
 
 use crate::condition::Op;
+use crate::dialect::Dialect;
 use crate::error::Result;
 use crate::model::Column;
 use crate::sql::quote_ident;
@@ -130,22 +164,30 @@ impl AggExpr {
         }
     }
 
-    /// Renders the expression for a `SELECT` list. The `bigint`
-    /// sum carries `::TEXT` so the exact `numeric` result
-    /// decodes into `i128` without a `Decimal` type.
-    pub(crate) fn render_select(&self) -> Result<String> {
-        let sql = self.render_compare()?;
+    /// Renders the expression for a `SELECT` list on `dialect`.
+    /// The `bigint` sum carries a text cast so the exact result
+    /// decodes into `i128` without a `Decimal` type: the exact-sum
+    /// text cast is `::TEXT` on Postgres, `CAST(... AS TEXT)` on
+    /// SQLite (whose `SUM` over integers is already exact i64,
+    /// overflowing as an error rather than widening to numeric).
+    pub(crate) fn render_select_for(&self, dialect: Dialect) -> Result<String> {
+        let sql = self.render_compare_for(dialect)?;
         Ok(if matches!(self, Self::SumBigInt(_)) {
-            format!("{sql}::TEXT")
+            match dialect {
+                Dialect::Postgres => format!("{sql}::TEXT"),
+                Dialect::Sqlite => format!("CAST({sql} AS TEXT)"),
+            }
         } else {
             sql
         })
     }
 
-    /// Renders the expression for a `HAVING` comparison (no
-    /// decode cast: the comparison happens in Postgres, in the
-    /// aggregate's native type).
-    pub(crate) fn render_compare(&self) -> Result<String> {
+    /// Renders the expression for a `HAVING` comparison on
+    /// `dialect` (no decode cast: the comparison happens in the
+    /// database, in the aggregate's native type). Float widening
+    /// is `::DOUBLE PRECISION` on Postgres and `CAST(... AS
+    /// REAL)` on SQLite (whose `AVG` already returns REAL).
+    pub(crate) fn render_compare_for(&self, dialect: Dialect) -> Result<String> {
         Ok(match self {
             Self::CountStar => "COUNT(*)".to_owned(),
             Self::Count(column) => format!("COUNT({})", quote_ident(column)?),
@@ -155,15 +197,27 @@ impl AggExpr {
             Self::SumInt(column) | Self::SumBigInt(column) => {
                 format!("SUM({})", quote_ident(column)?)
             }
-            Self::SumFloat(column) => {
-                format!("SUM({}::DOUBLE PRECISION)", quote_ident(column)?)
-            }
-            Self::Avg(column) => {
-                format!("AVG({})::DOUBLE PRECISION", quote_ident(column)?)
-            }
+            Self::SumFloat(column) => match dialect {
+                Dialect::Postgres => {
+                    format!("SUM({}::DOUBLE PRECISION)", quote_ident(column)?)
+                }
+                Dialect::Sqlite => format!("SUM(CAST({} AS REAL))", quote_ident(column)?),
+            },
+            Self::Avg(column) => match dialect {
+                Dialect::Postgres => {
+                    format!("AVG({})::DOUBLE PRECISION", quote_ident(column)?)
+                }
+                Dialect::Sqlite => format!("CAST(AVG({}) AS REAL)", quote_ident(column)?),
+            },
             Self::Min(column) => format!("MIN({})", quote_ident(column)?),
             Self::Max(column) => format!("MAX({})", quote_ident(column)?),
         })
+    }
+
+    /// Whether this expression's result decodes as the column's
+    /// own type (min/max), needing dialect storage coercion.
+    pub(crate) const fn is_min_max(&self) -> bool {
+        matches!(self, Self::Min(_) | Self::Max(_))
     }
 }
 
@@ -270,12 +324,25 @@ impl<M> std::fmt::Debug for Having<M> {
 impl<M> Having<M> {
     /// Renders `EXPR <op> $n[::CAST]`, appending the bound
     /// threshold to `params`.
-    pub(crate) fn render(&self, params: &mut Vec<Value>) -> Result<String> {
-        let mut sql = self.expr.render_compare()?;
+    /// Renders `EXPR <op> placeholder[cast]` on `dialect`, appending the bound threshold to `params`. The exact-numeric
+    /// threshold cast is `::NUMERIC` on Postgres and
+    /// `CAST(? AS NUMERIC)` on SQLite, where a threshold beyond
+    /// i64 compares as REAL (approximate; documented limitation).
+    pub(crate) fn render_for(&self, dialect: Dialect, params: &mut Vec<Value>) -> Result<String> {
+        let mut sql = self.expr.render_compare_for(dialect)?;
         params.push(self.value.clone());
-        let _ = write!(sql, " {} ${}", self.op.as_sql(), params.len());
-        if let Some(cast) = self.cast {
-            let _ = write!(sql, "::{cast}");
+        let _ = write!(sql, " {} ", self.op.as_sql());
+        match (dialect, self.cast) {
+            (Dialect::Postgres, Some(cast)) => {
+                dialect.write_placeholder(&mut sql, params.len());
+                let _ = write!(sql, "::{cast}");
+            }
+            (Dialect::Sqlite, Some(cast)) => {
+                let _ = write!(sql, "CAST(");
+                dialect.write_placeholder(&mut sql, params.len());
+                let _ = write!(sql, " AS {cast})");
+            }
+            (_, None) => dialect.write_placeholder(&mut sql, params.len()),
         }
         Ok(sql)
     }
@@ -325,8 +392,10 @@ impl<M, T: Numeric> Column<M, T> {
         }
     }
 
-    /// `AVG("column")` as `Option<f64>` (Postgres' exact
-    /// `numeric` average cast to `double precision`).
+    /// `AVG("column")` as `Option<f64>`: on Postgres the exact
+    /// `numeric` average cast to `double precision`; on SQLite
+    /// the native `REAL` average. Either way an `f64`
+    /// approximation — see the module docs.
     #[must_use]
     pub fn avg(&self) -> Aggregate<M, Option<f64>, f64> {
         Aggregate {
@@ -369,3 +438,22 @@ impl<M, T: MinMax> Column<M, T> {
 
 #[cfg(test)]
 mod tests;
+
+/// Coerces an aggregate result value for decoding: min/max
+/// results carry the column's own type, so SQLite storage
+/// classes (integer bool, text timestamp/uuid/json) map back
+/// through the column metadata. Count/sum/avg already decode
+/// from the storage classes both dialects return.
+pub(crate) fn coerce_agg_value<M: crate::model::Model>(
+    dialect: Dialect,
+    expr: AggExpr,
+    value: Value,
+) -> Result<Value> {
+    if expr.is_min_max()
+        && let Some(column) = expr.column()
+        && let Some(meta) = M::TABLE.column(column)
+    {
+        return dialect.coerce_decoded(meta, value);
+    }
+    Ok(value)
+}

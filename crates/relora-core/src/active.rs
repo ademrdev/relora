@@ -56,7 +56,8 @@ pub trait ActiveRecord: Model {
     {
         async move {
             let values = Self::new_values(&new);
-            let (sql, params) = crate::sql::insert_sql(&Self::TABLE, &values, true)?;
+            let (sql, params) =
+                crate::sql::insert_sql_for(executor.dialect(), &Self::TABLE, &values, true)?;
             executor
                 .fetch_one_model(crate::sql::Sql::from_generated(&sql), params)
                 .await
@@ -65,17 +66,23 @@ pub trait ActiveRecord: Model {
 
     /// Inserts many rows with chunked multi-row
     /// `INSERT ... RETURNING` statements (at most 1,000 rows and
-    /// 60,000 bound parameters per statement) and returns the
-    /// stored rows. An empty input runs no query and returns an
-    /// empty vector. Chunks are separate statements; wrap in a
-    /// transaction for all-or-nothing semantics. Row order in the
+    /// the dialect's bound-parameter budget per statement) and
+    /// returns the stored rows. An empty input runs no query and
+    /// returns an empty vector. The whole call is atomic on
+    /// first-party backends — chunks (and, on SQLite, runs of
+    /// rows omitting different defaulted columns) commit or roll
+    /// back together, even outside an explicit transaction;
+    /// inside one, the batch is a savepoint. Row order in the
     /// result follows insertion order in practice, but SQL does
     /// not guarantee `RETURNING` order.
     ///
     /// # Errors
     ///
-    /// Returns a database error on the first failing chunk;
-    /// earlier chunks remain inserted unless in a transaction.
+    /// Returns a database error on the first failing statement;
+    /// no row from this call remains inserted (a custom executor
+    /// that does not override
+    /// `Executor::fetch_rows_atomic`
+    /// keeps the sequential, non-atomic default).
     fn insert_many<'a, E: Executor>(
         executor: &'a E,
         rows: Vec<Self::New>,
@@ -173,8 +180,13 @@ pub trait ActiveRecord: Model {
             if let Some(condition) = not_trashed_condition(&Self::TABLE) {
                 conditions.push(condition);
             }
-            let (sql, params) =
-                update_assignments_sql(&Self::TABLE, &assignments, &conditions, true)?;
+            let (sql, params) = update_assignments_sql(
+                executor.dialect(),
+                &Self::TABLE,
+                &assignments,
+                &conditions,
+                true,
+            )?;
             fetch_returning_or_conflict::<Self>(executor, &sql, params, &pk_value).await
         }
     }
@@ -262,8 +274,13 @@ pub trait ActiveRecord: Model {
                 )
                 .await;
             }
-            let (sql, params) =
-                update_assignments_sql(&Self::TABLE, &assignments, &conditions, true)?;
+            let (sql, params) = update_assignments_sql(
+                executor.dialect(),
+                &Self::TABLE,
+                &assignments,
+                &conditions,
+                true,
+            )?;
             fetch_returning_or_conflict::<Self>(executor, &sql, params, &self.pk_value()).await
         }
     }
@@ -433,11 +450,18 @@ async fn delete_impl<M: Model>(
         }
         let mut assignments = vec![Assignment::Now(column.name)];
         assignments.extend(bump_assignments(&M::TABLE));
-        let (sql, params) = update_assignments_sql(&M::TABLE, &assignments, &conditions, true)?;
+        let (sql, params) = update_assignments_sql(
+            executor.dialect(),
+            &M::TABLE,
+            &assignments,
+            &conditions,
+            true,
+        )?;
         return fetch_returning_or_conflict::<M>(executor, &sql, params, &pk_value).await;
     }
     validate_query_columns(&M::TABLE, &conditions, &[])?;
-    let (sql, params) = crate::sql::delete_sql(&M::TABLE, &conditions, true)?;
+    let (sql, params) =
+        crate::sql::delete_sql_for(executor.dialect(), &M::TABLE, &conditions, true)?;
     fetch_returning_or_conflict::<M>(executor, &sql, params, &pk_value).await
 }
 
@@ -458,6 +482,12 @@ async fn restore_impl<M: Model>(executor: &impl Executor, pk_value: Value) -> Re
             negated: true,
         },
     ];
-    let (sql, params) = update_assignments_sql(&M::TABLE, &assignments, &conditions, true)?;
+    let (sql, params) = update_assignments_sql(
+        executor.dialect(),
+        &M::TABLE,
+        &assignments,
+        &conditions,
+        true,
+    )?;
     fetch_returning_or_conflict::<M>(executor, &sql, params, &pk_value).await
 }

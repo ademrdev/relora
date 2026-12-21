@@ -12,8 +12,9 @@
 //! excluded and identifiers are validated/quoted as usual;
 //! ordering is target primary key ascending for determinism.
 //!
-//! Key matching canonicalizes keys the way Postgres compares
-//! them in the `IN` list (see [`crate::key_map`]): integer and
+//! Key matching canonicalizes keys the way the executor's
+//! dialect compares them in the `IN` list (see
+//! [`crate::key_map`]): on Postgres, integer and
 //! float widths compare numerically (`i32` foreign key against
 //! an `i64` or `f64` referenced column), `TIMESTAMPTZ`/`TIME`
 //! keys floor to microsecond precision, `JSONB` numbers
@@ -45,7 +46,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::condition::{Condition, Direction, MAX_IN_PARAMS, Order};
+use crate::condition::{Condition, Direction, Order};
 use crate::error::{Error, Result};
 use crate::executor::Executor;
 use crate::include_set::IncludeSet;
@@ -165,7 +166,7 @@ pub(crate) async fn load_relation_slots<
         nested,
         parents,
         executor,
-        MAX_IN_PARAMS,
+        executor.dialect_erased().max_params(),
     )
     .await
 }
@@ -182,6 +183,7 @@ async fn load_relation_slots_chunked<S: Model, T: Model + 'static, Nested: Inclu
 ) -> Result<Vec<RelationSlot>> {
     check_no_duplicates(nested)?;
     let keys = validate::<S, T>(meta, expected)?;
+    let dialect = executor.dialect_erased();
     // Parent keys in canonical form; `None` for a null key,
     // which loads empty without querying. Only the key column
     // is converted per parent (`value_at`), never every column.
@@ -195,9 +197,12 @@ async fn load_relation_slots_chunked<S: Model, T: Model + 'static, Nested: Inclu
     for parent in parents {
         let original = parent.value_at(keys.parent_index);
         let canonical = match &original {
-            Some(value) if !value.is_null() => {
-                Some(CanonicalKey::new(value, keys.parent_ty, keys.target_ty))
-            }
+            Some(value) if !value.is_null() => Some(CanonicalKey::new(
+                dialect,
+                value,
+                keys.parent_ty,
+                keys.target_ty,
+            )),
             _ => None,
         };
         if let (Some(canonical), Some(original)) = (&canonical, original)
@@ -287,6 +292,7 @@ async fn fetch_targets<T: Model>(
     executor: &(dyn ErasedExecutor + Send + Sync),
     chunk_size: usize,
 ) -> Result<Vec<(CanonicalKey, T)>> {
+    let dialect = executor.dialect_erased();
     let mut fetched: Vec<(CanonicalKey, T)> = Vec::new();
     for chunk in distinct.chunks(chunk_size.max(1)) {
         let values: Vec<Value> = chunk.iter().map(|(_, original)| original.clone()).collect();
@@ -304,6 +310,7 @@ async fn fetch_targets<T: Model>(
             direction: Direction::Asc,
         }];
         let (sql, params) = select_locked_sql(
+            executor.dialect_erased(),
             &T::TABLE,
             &SelectSpec {
                 conditions: &conditions,
@@ -316,13 +323,22 @@ async fn fetch_targets<T: Model>(
         let rows = executor.fetch_rows_erased(sql, params).await?;
         let targets: Vec<T> = rows
             .into_iter()
-            .map(|row| T::from_values(row.into_values()))
+            .map(|row| {
+                let raw = row.into_values();
+                crate::model::check_value_count(&T::TABLE, &raw)?;
+                let values = raw
+                    .into_iter()
+                    .zip(T::TABLE.columns.iter())
+                    .map(|(value, column)| dialect.coerce_decoded(column, value))
+                    .collect::<Result<Vec<_>>>()?;
+                T::from_values(values)
+            })
             .collect::<Result<Vec<_>>>()?;
         for target in targets {
             match target.value_at(keys.target_index) {
                 Some(value) if !value.is_null() => {
                     fetched.push((
-                        CanonicalKey::new(&value, keys.parent_ty, keys.target_ty),
+                        CanonicalKey::new(dialect, &value, keys.parent_ty, keys.target_ty),
                         target,
                     ));
                 }

@@ -1,11 +1,11 @@
 # Relora
 
-An async-first Rust ORM for Postgres. Thin, SQL-shaped, and type-safe:
+An async-first Rust ORM for Postgres and SQLite. Thin, SQL-shaped, and type-safe:
 plain structs, a typed query builder as the foundation, and Active Record
 convenience for simple CRUD. Models are defined once with
 `#[derive(Model)]`.
 
-> **Status: early development.** Phases 0-4 are implemented:
+> **Status: early development.** Phases 0-5 are implemented:
 > migrations (`relora-migrate` + `relora-cli`); model derive,
 > typed query builder (pagination, locking), Active Record with
 > soft-delete and optimistic locking, bulk insert/upsert,
@@ -305,6 +305,72 @@ If the producer task dies mid-stream, the consumer gets a
 terminal `Err` item rather than a clean-looking end over a
 truncated result.
 
+## Backends
+
+Postgres is the default backend; SQLite is additive behind the
+facade's `sqlite` feature (both can be enabled at once;
+SQLite-only is `--no-default-features --features sqlite`).
+The same models, query builder, Active Record, relations,
+aggregates, joins, streaming, bulk/upsert, migrations, and
+test support work on both, with SQL generation parameterized
+by a core `Dialect`. `relora check` (schema drift) is
+Postgres-only for now.
+
+| | Postgres (`relora-postgres`) | SQLite (`relora-sqlite`) |
+| --- | --- | --- |
+| Placeholders | `$n` | `?` |
+| `RETURNING` / upsert | yes / `ON CONFLICT` | yes / `ON CONFLICT` |
+| Row locking | `FOR UPDATE`/`FOR SHARE`/`SKIP LOCKED`/`NOWAIT` | explicit `InvalidQuery` error; use `TxOptions::immediate()` |
+| Migrations lock | advisory lock | `BEGIN IMMEDIATE` write lock + savepoint per migration |
+| Arrays | native typed arrays | unsupported (encode/decode error) |
+| Timestamp | `TIMESTAMPTZ` | fixed-width RFC 3339 UTC `TEXT` (sorts chronologically) |
+| UUID / JSON | `UUID` / `JSONB` | hyphenated `TEXT` / JSON `TEXT` (equality is spelling-sensitive) |
+| Bool / blob | `BOOLEAN` / `BYTEA` | `INTEGER` 0/1 / `BLOB` |
+| `ILIKE` | native | `LOWER(...) LIKE LOWER(...)`, ASCII folding only |
+| Schema check | `relora check` | not yet (CLI says so) |
+
+SQLite specifics: `foreign_keys = ON` and
+`case_sensitive_like = ON` are always applied (so plain `LIKE`
+matches Postgres case sensitivity), WAL is on by default for
+file databases, `busy_timeout` defaults to 5s (contention
+surfaces as retryable `Error::LockTimeout`), and a statement
+error does not abort the whole transaction (unlike Postgres) —
+use savepoints to roll back just the fallible part. Managed
+`updated_at` bumps are stamped client-side. `SUM` over `i64`
+is exact and overflows as an error instead of widening;
+`HAVING` thresholds beyond `i64` compare approximately.
+In-memory databases (`Database::in_memory()`,
+`SqliteTestDb`) need no service and are what the parity tests
+run against. URL parameters are honored
+(`sqlite:app.db?mode=ro` never creates the file; contradictory
+options are `InvalidConfig`), pooled connections are reset on
+release/acquire so raw pragmas or an open transaction cannot
+leak to the next checkout, and `insert_many` is atomic across
+its column-set runs on both backends. There is no row-level
+locking or `SKIP LOCKED` queue pattern on SQLite: an immediate
+transaction excludes all writers database-wide.
+
+Feature gating is real, not just facade-deep: `relora-migrate`,
+`relora-test`, and `relora-cli` each have `postgres`/`sqlite`
+features (both on by default), and the facade forwards its
+backend features to `relora-migrate`, so a SQLite-only build
+pulls no Postgres driver or TLS stack anywhere. `relora
+migrate status`/`validate` open SQLite read-only — they never
+create the file or convert its journal mode. Table-rebuild
+migrations that other tables reference need
+`MigratorOptions::sqlite_disable_foreign_keys` (FK enforcement
+off before `BEGIN`, `foreign_key_check` after each migration);
+transaction-control statements (`COMMIT`, `BEGIN`, …) inside a
+SQLite migration are rejected before anything executes.
+
+MySQL was evaluated in Phase 5 and deliberately **not**
+implemented yet: it has no `RETURNING` (Active Record and
+bulk/upsert would need write-then-read redesign), upsert
+conflict targeting is not column-specific, there are no
+partial unique indexes for soft-delete uniqueness, and DDL
+implicitly commits so migrations cannot be transactional.
+See the roadmap.
+
 ## Deferred
 
 Honest list of what is **not** implemented yet:
@@ -330,7 +396,11 @@ Honest list of what is **not** implemented yet:
   above (lengths/precisions, default expressions, check
   constraints, foreign keys, non-unique/composite-unique
   indexes, views).
-- SQLite backend (Phase 5); MySQL later.
+- MySQL backend (evaluated in Phase 5, deferred: no
+  `RETURNING`, non-targeted upsert conflicts, no partial
+  unique indexes, non-transactional DDL migrations).
+- SQLite schema-drift checking (`relora check` is
+  Postgres-only) and a SQLite transaction-retry helper.
 
 ## Testing
 
@@ -351,10 +421,16 @@ let user = User::create(&test_db, seq.next()).await?; // Factory
 test_db.cleanup().await?;
 ```
 
+For SQLite, `relora_test::SqliteTestDb` needs no service:
+private in-memory isolation by default, unique temp-file or
+guarded path modes, DDL/migrations setup, rollback/truncate
+isolation, and the same recording executor.
+
 ## Design
 
-- **Async-first, Tokio-only**, Postgres first built on
-  [sqlx](https://github.com/transact-rs/sqlx); SQLite second, MySQL later.
+- **Async-first, Tokio-only**, Postgres and SQLite built on
+  [sqlx](https://github.com/transact-rs/sqlx); MySQL evaluated
+  and deferred (see Backends).
 - **Hybrid API**: type-safe query builder (`User::query().filter(User::AGE.gt(18))`)
   with Active Record convenience (`User::find(&db, 1).await?`) on top.
 - **Plain structs**: no identity map, no dirty tracking, no lazy-loading
@@ -368,7 +444,7 @@ test_db.cleanup().await?;
 - **Migrations first, SQL runner only**: timestamp-versioned paired
   `.up.sql` / `.down.sql` files, checksum validation, advisory locking,
   transactional execution, library + CLI. No model-diff generation.
-- **No mock database**: `relora-test` makes real-Postgres tests painless
+- **No mock database**: `relora-test` makes real-database tests painless
   (automatic migrations, per-test rollback, factories, query-count
   assertions).
 
@@ -443,7 +519,8 @@ test_db.cleanup().await?;
    ordering/limits/filters and counts deferred)
 5. Phase 4 — Transactions polish (retry/timeout), aggregates,
    joins, schema check, streaming ✅
-6. Phase 5 — SQLite backend
+6. Phase 5 — SQLite backend + MySQL evaluation ✅ (MySQL
+   deferred, see Backends)
 
 ## MSRV
 

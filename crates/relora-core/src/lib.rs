@@ -23,6 +23,7 @@ pub mod aggregate;
 pub mod bulk;
 pub mod condition;
 mod cursor;
+pub mod dialect;
 pub mod error;
 pub mod executor;
 pub mod include_set;
@@ -48,6 +49,7 @@ pub use aggregate::{
 };
 pub use bulk::Upsert;
 pub use condition::{Condition, Direction, Op, Order};
+pub use dialect::Dialect;
 pub use error::{ConstraintKind, ConstraintViolation, DatabaseError, Error, ErrorKind, Result};
 pub use executor::{Executor, ModelStream, RawRow, Stream, stream_error};
 pub use include_set::{AppendInclude, IncludeSet, IncludeSucc, IncludeZero, Includes};

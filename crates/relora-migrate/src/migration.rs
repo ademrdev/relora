@@ -224,6 +224,15 @@ mod tests {
             "-- relora:no-transaction\nCREATE INDEX CONCURRENTLY i ON t (c);"
         ));
         assert!(!has_no_transaction_marker("CREATE TABLE a;"));
+        // Audit6: a BOM before a marker (file saved with
+        // one) does not hide it.
+        assert_eq!(
+            irreversible_reason("\u{feff}-- relora:irreversible drops user data\n"),
+            Some("drops user data".to_owned())
+        );
+        assert!(has_no_transaction_marker(
+            "\u{feff}-- relora:no-transaction\nVACUUM;"
+        ));
     }
 
     #[test]
@@ -311,7 +320,13 @@ mod tests {
         // Exact marker and real SQL are accepted.
         assert!(Migration::new(v, "a", "SELECT 1;", "-- relora:irreversible drops data").is_ok());
         assert!(Migration::new(v, "a", "SELECT 1;", "-- note\nDROP TABLE a;").is_ok());
-        assert!(!has_executable_sql("-- c\n/* x /* y */ z */\n"));
+        // Audit3 low: block comments do not nest (SQLite
+        // semantics, matching the transaction-control
+        // scanner), so text after the first `*/` is
+        // executable.
+        assert!(has_executable_sql("-- c\n/* x /* y */ z */\n"));
+        assert!(has_executable_sql("/* /* */ SELECT 1; -- */"));
+        assert!(!has_executable_sql("/* x /* y */ -- z\n;"));
         assert!(has_executable_sql("/* c */ SELECT 1;"));
     }
 
@@ -324,6 +339,10 @@ mod tests {
         for up in [
             "",
             "   \n\n",
+            // Audit6: BOM-only / BOM-plus-comment is empty,
+            // not a silent no-op apply.
+            "\u{feff}",
+            "\u{feff}-- just a comment\n",
             "-- just a comment\n",
             "/* block\n comment */\n",
             ";",

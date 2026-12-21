@@ -8,6 +8,7 @@
 use std::marker::PhantomData;
 
 use crate::condition::{Condition, Op};
+use crate::dialect::Dialect;
 use crate::error::{Error, Result};
 use crate::executor::Executor;
 use crate::model::Model;
@@ -19,18 +20,37 @@ use crate::value::Value;
 
 /// Maximum rows per multi-row `INSERT` statement.
 const MAX_ROWS_PER_STATEMENT: usize = 1000;
-/// Bound-parameter budget per statement (shared with `IN`
-/// lists; safely under Postgres' 65,535 parameter limit).
+/// Bound-parameter budget per statement on Postgres (shared
+/// with `IN` lists; safely under its 65,535 parameter limit).
+/// SQLite's budget is lower; see [`Dialect::max_params`].
 const MAX_PARAMS_PER_STATEMENT: usize = crate::condition::MAX_IN_PARAMS;
 
-/// Implementation of `insert_many`: chunked multi-row inserts.
+/// Implementation of `insert_many`: chunked multi-row inserts,
+/// executed as one atomic batch.
 ///
 /// Chunk size is at most 1,000 rows and additionally capped so a
-/// statement binds at most 60,000 parameters (wide models chunk
-/// smaller). Rows may omit different defaulted columns; omitted
-/// cells use the `DEFAULT` keyword. An empty input runs no query.
-/// Chunks are separate statements: wrap in a transaction for
-/// all-or-nothing semantics.
+/// statement binds at most the dialect's parameter budget (wide
+/// models chunk smaller). Rows may omit different defaulted
+/// columns; on Postgres omitted cells use the `DEFAULT` keyword,
+/// on SQLite (which has no `DEFAULT` inside `VALUES`) consecutive
+/// rows with the same column set form one statement each. An
+/// empty input runs no query.
+///
+/// All statements are generated up front and run through
+/// [`Executor::fetch_rows_atomic`], so on first-party backends
+/// the whole call is all-or-nothing even outside an explicit
+/// transaction: a constraint failure in a later chunk or
+/// column-set run rolls back every earlier statement of the
+/// call. Decoding the `RETURNING` rows and checking that
+/// exactly one row came back per supplied row also happen
+/// inside the atomic boundary, so a decode failure or a
+/// trigger silently skipping a row (`RAISE(IGNORE)` /
+/// `RETURN NULL`) errors and rolls back instead of leaving
+/// rows behind or returning a short vector. (Inside a
+/// transaction the batch is a savepoint, so the outer
+/// transaction stays usable after the error.) A custom
+/// executor that does not override the atomic hook gets the
+/// sequential, non-atomic default.
 pub(crate) async fn insert_many_impl<M: Model>(
     executor: &impl Executor,
     rows: Vec<M::New>,
@@ -39,35 +59,110 @@ pub(crate) async fn insert_many_impl<M: Model>(
         return Ok(Vec::new());
     }
     let value_rows: Vec<Vec<(&'static str, Value)>> = rows.iter().map(M::new_values).collect();
+    let dialect = executor.dialect();
+    if dialect == Dialect::Sqlite {
+        // SQLite stores NaN as NULL, which would silently write
+        // NULL (or fail a NOT NULL constraint) instead of the
+        // value supplied. Reject before any statement runs; the
+        // SQLite binder rejects NaN too, for single-row paths.
+        for row in &value_rows {
+            for (_, value) in row {
+                if matches!(value, Value::F32(v) if v.is_nan())
+                    || matches!(value, Value::F64(v) if v.is_nan())
+                {
+                    return Err(Error::Encode {
+                        message: "NaN cannot be stored on sqlite (it would become NULL)".to_owned(),
+                    });
+                }
+            }
+        }
+    }
+    let max_params = match dialect {
+        Dialect::Postgres => MAX_PARAMS_PER_STATEMENT,
+        Dialect::Sqlite => dialect.max_params(),
+    };
     let widest = value_rows.iter().map(Vec::len).max().unwrap_or(0);
-    let chunk_size = MAX_PARAMS_PER_STATEMENT
+    let chunk_size = max_params
         .checked_div(widest)
         .map_or(MAX_ROWS_PER_STATEMENT, |per_statement| {
             MAX_ROWS_PER_STATEMENT.min(per_statement.max(1))
         });
-    let mut inserted = Vec::with_capacity(value_rows.len());
+    // Generate every statement before executing any, so a
+    // generation error cannot leave earlier chunks inserted.
+    let mut statements: Vec<(crate::sql::OwnedSql, Vec<Value>)> = Vec::new();
     for chunk in value_rows.chunks(chunk_size) {
         if chunk.iter().all(Vec::is_empty) {
             // Every column is generated/managed/defaulted:
             // DEFAULT VALUES inserts one row at a time.
             for _ in chunk {
-                let (sql, params) = crate::sql::insert_sql(&M::TABLE, &[], true)?;
-                inserted.push(
-                    executor
-                        .fetch_one_model(crate::sql::Sql::from_generated(&sql), params)
-                        .await?,
-                );
+                let (sql, params) = crate::sql::insert_sql_for(dialect, &M::TABLE, &[], true)?;
+                statements.push((crate::sql::OwnedSql::from_generated(sql), params));
+            }
+        } else if dialect == Dialect::Sqlite {
+            // SQLite has no DEFAULT keyword inside VALUES, so
+            // rows omitting different defaulted columns cannot
+            // share one statement. Insert consecutive runs with
+            // the same column set together (preserving order);
+            // each run's omitted columns take their defaults.
+            // The runs still commit or roll back together via
+            // the atomic batch below.
+            let mut start = 0;
+            while start < chunk.len() {
+                let mut end = start + 1;
+                while end < chunk.len() && same_columns(&chunk[start], &chunk[end]) {
+                    end += 1;
+                }
+                let (sql, params) =
+                    crate::statement::insert_many_sql(dialect, &M::TABLE, &chunk[start..end])?;
+                statements.push((crate::sql::OwnedSql::from_generated(sql), params));
+                start = end;
             }
         } else {
-            let (sql, params) = crate::statement::insert_many_sql(&M::TABLE, chunk)?;
-            inserted.extend(
-                executor
-                    .fetch_models(crate::sql::Sql::from_generated(&sql), params)
-                    .await?,
-            );
+            let (sql, params) = crate::statement::insert_many_sql(dialect, &M::TABLE, chunk)?;
+            statements.push((crate::sql::OwnedSql::from_generated(sql), params));
         }
     }
+    let expected = value_rows.len();
+    let mut inserted: Vec<M> = Vec::with_capacity(expected);
+    executor
+        .fetch_rows_atomic(statements, |batches| {
+            // Inside the atomic boundary: count and decode
+            // validation errors roll the batch back.
+            let returned: usize = batches.iter().map(Vec::len).sum();
+            if returned != expected {
+                return Err(Error::decode(
+                    M::TABLE.name,
+                    format!(
+                        "insert_many expected {expected} RETURNING rows, found {returned}                          (a trigger may have skipped a row)"
+                    ),
+                ));
+            }
+            for batch in batches {
+                for row in batch {
+                    let raw: Vec<Value> =
+                        row.columns().iter().map(|(_, value)| value.clone()).collect();
+                    crate::model::check_value_count(&M::TABLE, &raw)?;
+                    let values = raw
+                        .into_iter()
+                        .zip(M::TABLE.columns.iter())
+                        .map(|(value, column)| dialect.coerce_decoded(column, value))
+                        .collect::<Result<Vec<_>>>()?;
+                    inserted.push(M::from_values(values)?);
+                }
+            }
+            Ok(())
+        })
+        .await?;
     Ok(inserted)
+}
+
+/// Whether two insert rows supply the same columns (order may
+/// differ; the statement's column list is metadata-ordered).
+fn same_columns(left: &[(&'static str, Value)], right: &[(&'static str, Value)]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .all(|(name, _)| right.iter().any(|(other, _)| other == name))
 }
 
 /// Builder for `INSERT ... ON CONFLICT`, returned by
@@ -122,6 +217,7 @@ impl<'a, M: Model, E: Executor> Upsert<'a, M, E> {
     pub async fn do_nothing(self) -> Result<Option<M>> {
         let values = M::new_values(&self.new);
         let (sql, params) = upsert_sql(
+            self.executor.dialect(),
             &M::TABLE,
             &values,
             self.conflict_column,
@@ -231,6 +327,7 @@ impl<'a, M: Model, E: Executor> Upsert<'a, M, E> {
             .is_some_and(crate::meta::ColumnMeta::sensitive);
         for _ in 0..3 {
             let (sql, params) = upsert_sql(
+                self.executor.dialect(),
                 &M::TABLE,
                 &values,
                 self.conflict_column,
@@ -264,6 +361,7 @@ impl<'a, M: Model, E: Executor> Upsert<'a, M, E> {
     async fn do_update_assignments(self, assignments: Vec<Assignment>) -> Result<M> {
         let values = M::new_values(&self.new);
         let (sql, params) = upsert_sql(
+            self.executor.dialect(),
             &M::TABLE,
             &values,
             self.conflict_column,

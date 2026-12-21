@@ -6,6 +6,7 @@
 //! for real there. Each test isolates itself in a unique schema.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(feature = "postgres")]
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;

@@ -18,7 +18,7 @@ pub enum Error {
     MissingDatabaseUrl,
     /// The target database name has no `test` token, so setup
     /// was refused before connecting. Pass
-    /// [`allow_unsafe`](crate::TestDbBuilder::allow_unsafe) to
+    /// `allow_unsafe` to
     /// override explicitly.
     UnsafeDatabase {
         /// Database name parsed from the URL, if any.

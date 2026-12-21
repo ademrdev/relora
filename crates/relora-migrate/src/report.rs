@@ -9,8 +9,37 @@ use crate::migration::Migration;
 pub struct MigratorOptions {
     /// Allow pending migrations older than the latest applied version.
     pub allow_out_of_order: bool,
-    /// How long to wait for the advisory lock before failing.
+    /// How long to wait for the migration lock before failing
+    /// (Postgres advisory lock; SQLite write lock via
+    /// `busy_timeout`, plus a bounded retry deadline for
+    /// shared-cache in-memory `SQLITE_LOCKED` contention,
+    /// which `busy_timeout` does not cover — audit11 M1).
+    /// Zero fails immediately on contention; at most 24
+    /// hours (see [`MigratorOptions::validate`]).
     pub lock_timeout: Duration,
+    /// SQLite only: run migrations with `foreign_keys = OFF`
+    /// (set before `BEGIN IMMEDIATE`, the only point where the
+    /// pragma takes effect), verifying integrity with
+    /// `PRAGMA foreign_key_check` after each migration and
+    /// rolling that migration back on any violation.
+    ///
+    /// This is the SQLite-recommended procedure for table
+    /// rebuilds (create new table, copy, drop old, rename),
+    /// which are otherwise impossible when other tables
+    /// reference the rebuilt table: with enforcement on, the
+    /// `DROP` violates the referencing rows, and
+    /// `defer_foreign_keys` does not save the commit either.
+    /// Default `false`: enforcement stays on and foreign-key
+    /// actions (cascades) fire during migrations. Enable it
+    /// only for migration sets that need rebuilds — cascades
+    /// do not fire while it is on, and the database must pass
+    /// `foreign_key_check` beforehand: the check's scope is
+    /// the whole `main` database (every table, not just the
+    /// ones a migration touched; attached databases are not
+    /// checked), so pre-existing violations also fail the
+    /// check and roll the migration back. Ignored on
+    /// Postgres.
+    pub sqlite_disable_foreign_keys: bool,
 }
 
 impl Default for MigratorOptions {
@@ -18,7 +47,38 @@ impl Default for MigratorOptions {
         Self {
             allow_out_of_order: false,
             lock_timeout: Duration::from_secs(30),
+            sqlite_disable_foreign_keys: false,
         }
+    }
+}
+
+impl MigratorOptions {
+    /// Validates option bounds before a run/revert/repair.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::InvalidOptions`] when
+    /// `lock_timeout` exceeds 24 hours (beyond that a lock
+    /// wait is indistinguishable from a hang, and the
+    /// millisecond conversion for SQLite's `busy_timeout`
+    /// would overflow).
+    pub fn validate(&self) -> crate::Result<()> {
+        if self.lock_timeout > Duration::from_hours(24) {
+            return Err(crate::Error::InvalidOptions {
+                message: "lock_timeout must be at most 24 hours".to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    /// `lock_timeout` in whole milliseconds, rounded up so a
+    /// positive sub-millisecond timeout never becomes 0
+    /// (which would mean fail-immediately on SQLite).
+    #[cfg_attr(not(any(feature = "postgres", feature = "sqlite")), allow(dead_code))]
+    pub(crate) fn lock_timeout_ms(&self) -> u64 {
+        let millis = self.lock_timeout.as_millis();
+        let ceil = millis + u128::from(!self.lock_timeout.as_nanos().is_multiple_of(1_000_000));
+        u64::try_from(ceil).unwrap_or(u64::MAX)
     }
 }
 

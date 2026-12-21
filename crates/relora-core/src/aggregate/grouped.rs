@@ -21,8 +21,9 @@
 use std::fmt::Write as _;
 use std::marker::PhantomData;
 
-use super::{AggExpr, Aggregate, GroupKey, Having, count};
+use super::{AggExpr, Aggregate, GroupKey, Having, coerce_agg_value, count};
 use crate::condition::Condition;
+use crate::dialect::Dialect;
 use crate::error::{Error, Result};
 use crate::executor::Executor;
 use crate::model::{Column, Model};
@@ -58,12 +59,24 @@ impl GroupOrder {
     /// native Postgres type (`numeric` for `i64` sums), so
     /// ordering is numeric. Key ordering uses the alias (the
     /// key column renders uncast).
-    fn as_sql(self, expr: AggExpr) -> Result<String> {
+    fn as_sql(self, dialect: Dialect, expr: AggExpr) -> Result<String> {
+        // SQLite NULL ordering is the opposite of Postgres';
+        // spell it out there so grouped ordering matches.
+        let (asc_nulls, desc_nulls) = match dialect {
+            Dialect::Postgres => ("", ""),
+            Dialect::Sqlite => (" NULLS LAST", " NULLS FIRST"),
+        };
         Ok(match self {
-            Self::KeyAsc => "\"agg_key\" ASC".to_owned(),
-            Self::KeyDesc => "\"agg_key\" DESC".to_owned(),
-            Self::ValueAsc => format!("{} ASC, \"agg_key\" ASC", expr.render_compare()?),
-            Self::ValueDesc => format!("{} DESC, \"agg_key\" ASC", expr.render_compare()?),
+            Self::KeyAsc => format!("\"agg_key\" ASC{asc_nulls}"),
+            Self::KeyDesc => format!("\"agg_key\" DESC{desc_nulls}"),
+            Self::ValueAsc => format!(
+                "{} ASC{asc_nulls}, \"agg_key\" ASC{asc_nulls}",
+                expr.render_compare_for(dialect)?
+            ),
+            Self::ValueDesc => format!(
+                "{} DESC{desc_nulls}, \"agg_key\" ASC{asc_nulls}",
+                expr.render_compare_for(dialect)?
+            ),
         })
     }
 }
@@ -218,7 +231,7 @@ impl<M: Model, K: GroupKey> GroupedQuery<M, K> {
     /// key, filter, aggregate, and `HAVING` columns against the
     /// model metadata. Parameters bind in clause order: filters,
     /// `HAVING` thresholds, limit, offset.
-    fn build_sql(&self, expr: AggExpr) -> Result<(String, Vec<Value>)> {
+    fn build_sql(&self, dialect: Dialect, expr: AggExpr) -> Result<(String, Vec<Value>)> {
         let conditions = self.query.effective_conditions()?;
         validate_query_columns(&M::TABLE, &conditions, &[])?;
         check_column(&M::TABLE, self.key_column)?;
@@ -234,10 +247,10 @@ impl<M: Model, K: GroupKey> GroupedQuery<M, K> {
         let mut sql = format!(
             "SELECT {} AS \"agg_key\", {} AS \"agg_value\" FROM {}",
             quote_ident(self.key_column)?,
-            expr.render_select()?,
+            expr.render_select_for(dialect)?,
             quote_ident(M::TABLE.name)?
         );
-        let filters = Condition::write_all(&conditions, &mut params)?;
+        let filters = Condition::write_all_for(dialect, &conditions, &mut params)?;
         if !filters.is_empty() {
             sql.push_str(" WHERE ");
             sql.push_str(&filters);
@@ -249,28 +262,13 @@ impl<M: Model, K: GroupKey> GroupedQuery<M, K> {
                 if i > 0 {
                     sql.push_str(" AND ");
                 }
-                sql.push_str(&having.render(&mut params)?);
+                sql.push_str(&having.render_for(dialect, &mut params)?);
             }
         }
-        let _ = write!(sql, " ORDER BY {}", self.order.as_sql(expr)?);
-        if let Some(limit) = self.limit {
-            params.push(limit_value(limit)?);
-            let _ = write!(sql, " LIMIT ${}", params.len());
-        }
-        if let Some(offset) = self.offset {
-            params.push(limit_value(offset)?);
-            let _ = write!(sql, " OFFSET ${}", params.len());
-        }
+        let _ = write!(sql, " ORDER BY {}", self.order.as_sql(dialect, expr)?);
+        crate::sql::write_limit_offset(&mut sql, &mut params, dialect, self.limit, self.offset)?;
         Ok((sql, params))
     }
-}
-
-/// Converts a limit/offset to a bindable `i64`, rejecting
-/// overflow (same rule as row selects).
-fn limit_value(n: u64) -> Result<Value> {
-    i64::try_from(n)
-        .map(Value::I64)
-        .map_err(|_| Error::invalid_query("limit/offset exceeds i64 range"))
 }
 
 /// A grouped aggregate query ready to fetch: one
@@ -305,7 +303,17 @@ impl<M: Model, K: GroupKey, O> GroupedAggregateQuery<M, K, O> {
     /// belong to the model or `only_trashed` on a model without
     /// a soft-delete column.
     pub fn to_sql(&self) -> Result<String> {
-        Ok(self.grouped.build_sql(self.expr)?.0)
+        self.to_sql_for(Dialect::Postgres)
+    }
+
+    /// Like [`GroupedAggregateQuery::to_sql`], rendering for
+    /// `dialect`.
+    ///
+    /// # Errors
+    ///
+    /// See [`GroupedAggregateQuery::to_sql`].
+    pub fn to_sql_for(&self, dialect: Dialect) -> Result<String> {
+        Ok(self.grouped.build_sql(dialect, self.expr)?.0)
     }
 
     /// Runs the grouped aggregate, returning one
@@ -317,7 +325,8 @@ impl<M: Model, K: GroupKey, O> GroupedAggregateQuery<M, K, O> {
     /// Returns [`Error::InvalidQuery`] for an invalid query, or
     /// a database/decode error.
     pub async fn fetch(self, executor: &impl Executor) -> Result<Vec<(K, O)>> {
-        let (sql, params) = self.grouped.build_sql(self.expr)?;
+        let dialect = executor.dialect();
+        let (sql, params) = self.grouped.build_sql(dialect, self.expr)?;
         let rows = executor
             .fetch_rows(crate::sql::Sql::from_generated(&sql), params)
             .await?;
@@ -334,9 +343,16 @@ impl<M: Model, K: GroupKey, O> GroupedAggregateQuery<M, K, O> {
                     "grouped aggregate row has no value column",
                 )
             })?;
+            let key = match M::TABLE.column(key_column) {
+                Some(meta) => dialect.coerce_decoded(meta, key)?,
+                None => key,
+            };
             out.push((
                 K::decode_key(key, key_column)?,
-                (self.decode)(value, self.expr.label())?,
+                (self.decode)(
+                    coerce_agg_value::<M>(dialect, self.expr, value)?,
+                    self.expr.label(),
+                )?,
             ));
         }
         Ok(out)

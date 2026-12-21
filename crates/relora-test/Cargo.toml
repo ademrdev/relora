@@ -7,19 +7,31 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+keywords = ["orm", "testing", "postgres", "sqlite", "sqlx"]
+categories = ["database", "development-tools::testing"]
 
 [lints]
 workspace = true
 
+[features]
+# Both backends by default. A SQLite-only build
+# (`--no-default-features --features sqlite`) pulls no
+# Postgres driver or TLS stack, and vice versa.
+default = ["postgres", "sqlite"]
+postgres = [
+    "dep:relora-postgres",
+    "relora-migrate/postgres",
+    "sqlx/postgres",
+    "sqlx/tls-rustls-ring-webpki",
+]
+sqlite = ["dep:relora-sqlite", "relora-migrate/sqlite", "sqlx/sqlite-bundled"]
+
 [dependencies]
 relora-core = { version = "0.0.1", path = "../relora-core" }
-relora-migrate = { version = "0.0.1", path = "../relora-migrate" }
-relora-postgres = { version = "0.0.1", path = "../relora-postgres" }
-sqlx = { version = "0.9", default-features = false, features = [
-    "runtime-tokio",
-    "tls-rustls-ring-webpki",
-    "postgres",
-] }
+relora-migrate = { version = "0.0.1", path = "../relora-migrate", default-features = false }
+relora-postgres = { version = "0.0.1", path = "../relora-postgres", optional = true }
+relora-sqlite = { version = "0.0.1", path = "../relora-sqlite", optional = true }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio"] }
 
 [dev-dependencies]
 relora-macros = { version = "0.0.1", path = "../relora-macros" }

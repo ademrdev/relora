@@ -7,16 +7,17 @@
 //! `-- relora:no-transaction`, and out-of-order pending migrations are
 //! an error unless explicitly allowed.
 
+#[cfg(feature = "postgres")]
 use sqlx::{PgConnection, PgPool};
 use std::path::Path;
 
+#[cfg(feature = "postgres")]
 use crate::db::{apply_one, fetch_applied, fetch_applied_readonly, revert_one};
 use crate::error::{Error, Result};
 use crate::migration::Migration;
-use crate::report::{
-    AppliedMigration, MigratorOptions, RepairOutcome, RevertReport, RunReport, Status,
-    ValidationIssue, ValidationReport,
-};
+use crate::report::{AppliedMigration, MigratorOptions, Status, ValidationIssue};
+#[cfg(feature = "postgres")]
+use crate::report::{RepairOutcome, RevertReport, RunReport, ValidationReport};
 use crate::source::{EmbeddedMigration, load_embedded, load_filesystem};
 
 /// Migration runner over a fixed, validated set of migrations.
@@ -69,6 +70,13 @@ impl Migrator {
         self
     }
 
+    /// Runner options (crate-internal: the SQLite runner reads
+    /// `lock_timeout` for its `busy_timeout`).
+    #[cfg_attr(not(feature = "sqlite"), allow(dead_code))]
+    pub(crate) fn options(&self) -> &MigratorOptions {
+        &self.options
+    }
+
     /// Source migrations in version order.
     #[must_use]
     pub fn migrations(&self) -> &[Migration] {
@@ -89,6 +97,7 @@ impl Migrator {
     /// [`Error::Database`] if a migration fails (that migration is
     /// rolled back unless it opted out of transactions; earlier
     /// migrations in the same run stay applied).
+    #[cfg(feature = "postgres")]
     #[tracing::instrument(skip_all)]
     pub async fn run(&self, pool: &PgPool) -> Result<RunReport> {
         let session = crate::lock::locked_connection(pool, &self.options).await?;
@@ -112,6 +121,7 @@ impl Migrator {
     /// Returns [`Error::Irreversible`] if a targeted migration is
     /// marked irreversible, plus the validation and database errors
     /// described for [`Migrator::run`].
+    #[cfg(feature = "postgres")]
     #[tracing::instrument(skip_all, fields(steps))]
     pub async fn revert(&self, pool: &PgPool, steps: usize) -> Result<RevertReport> {
         let session = crate::lock::locked_connection(pool, &self.options).await?;
@@ -130,6 +140,7 @@ impl Migrator {
     /// # Errors
     ///
     /// Returns [`Error::Database`] on query failure.
+    #[cfg(feature = "postgres")]
     pub async fn status(&self, pool: &PgPool) -> Result<Status> {
         let mut conn = pool
             .acquire()
@@ -147,6 +158,7 @@ impl Migrator {
     ///
     /// Returns [`Error::Database`] on query failure. Validation
     /// problems are reported in the returned report, not as errors.
+    #[cfg(feature = "postgres")]
     pub async fn validate(&self, pool: &PgPool) -> Result<ValidationReport> {
         let status = self.status(pool).await?;
         let issues = self.validation_issues(&status.applied);
@@ -168,6 +180,7 @@ impl Migrator {
     ///
     /// Returns [`Error::RepairReasonRequired`] for an empty reason,
     /// plus lock and database errors.
+    #[cfg(feature = "postgres")]
     #[tracing::instrument(skip_all, fields(version = ?version))]
     pub async fn repair(
         &self,
@@ -189,6 +202,7 @@ impl Migrator {
         result
     }
 
+    #[cfg(feature = "postgres")]
     async fn run_locked(&self, conn: &mut PgConnection) -> Result<RunReport> {
         let applied = fetch_applied(conn).await?;
         self.check_strict(&applied)?;
@@ -207,6 +221,7 @@ impl Migrator {
         Ok(report)
     }
 
+    #[cfg(feature = "postgres")]
     async fn revert_locked(&self, conn: &mut PgConnection, steps: usize) -> Result<RevertReport> {
         let applied = fetch_applied(conn).await?;
         self.check_strict(&applied)?;
@@ -246,6 +261,7 @@ impl Migrator {
         Ok(report)
     }
 
+    #[cfg(feature = "postgres")]
     async fn repair_locked(
         &self,
         conn: &mut PgConnection,
@@ -311,7 +327,8 @@ impl Migrator {
         Ok(outcomes)
     }
 
-    fn status_from(&self, applied: Vec<AppliedMigration>) -> Status {
+    #[cfg_attr(not(any(feature = "postgres", feature = "sqlite")), allow(dead_code))]
+    pub(crate) fn status_from(&self, applied: Vec<AppliedMigration>) -> Status {
         let pending = self
             .migrations
             .iter()
@@ -321,7 +338,8 @@ impl Migrator {
         Status { applied, pending }
     }
 
-    fn validation_issues(&self, applied: &[AppliedMigration]) -> Vec<ValidationIssue> {
+    #[cfg_attr(not(any(feature = "postgres", feature = "sqlite")), allow(dead_code))]
+    pub(crate) fn validation_issues(&self, applied: &[AppliedMigration]) -> Vec<ValidationIssue> {
         let mut issues = Vec::new();
         for record in applied {
             match self.migrations.iter().find(|m| m.version == record.version) {
@@ -369,7 +387,8 @@ impl Migrator {
         issues
     }
 
-    fn check_strict(&self, applied: &[AppliedMigration]) -> Result<()> {
+    #[cfg_attr(not(any(feature = "postgres", feature = "sqlite")), allow(dead_code))]
+    pub(crate) fn check_strict(&self, applied: &[AppliedMigration]) -> Result<()> {
         if let Some(issue) = self.validation_issues(applied).into_iter().next() {
             return Err(match issue {
                 ValidationIssue::ChecksumMismatch { version, name } => {

@@ -29,6 +29,7 @@ pub(crate) async fn locked_connection(
     pool: &PgPool,
     options: &MigratorOptions,
 ) -> Result<LockedSession> {
+    options.validate()?;
     let conn = pool
         .acquire()
         .await
@@ -101,7 +102,7 @@ pub(crate) async fn locked_connection(
             drop(guard);
             session.finish().await;
             return Err(Error::LockTimeout {
-                timeout_ms: u64::try_from(options.lock_timeout.as_millis()).unwrap_or(u64::MAX),
+                timeout_ms: options.lock_timeout_ms(),
             });
         }
         tokio::time::sleep(Duration::from_millis(100)).await;

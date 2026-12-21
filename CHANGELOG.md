@@ -9,6 +9,291 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- SQLite backend (Phase 5): SQL generation in `relora-core`
+  is parameterized by a new public `Dialect` (Postgres
+  default, rendering unchanged; SQLite placeholders, `ILIKE`
+  lowering, NULL ordering, offset-without-limit, client-stamped
+  `updated_at`, storage-class decode coercion, explicit error
+  for user-requested row locking). New `relora-sqlite` crate:
+  `Database`/`Transaction` mirroring the Postgres API
+  (`TxMode::Immediate` as the row-locking substitute),
+  `RETURNING` and `ON CONFLICT` upsert, WAL + `busy_timeout`
+  options, `foreign_keys`/`case_sensitive_like` always on,
+  type mapping documented in the crate docs (fixed-width
+  RFC 3339 UTC text timestamps, text UUID/JSON, integer bool,
+  blob bytes; arrays unsupported). Facade feature `sqlite`
+  is additive; Postgres remains the default.
+- SQLite migrations: `Migrator::run_sqlite` / `revert_sqlite`
+  / `status_sqlite` / `validate_sqlite` / `repair_sqlite`
+  with the same tracking table, checksums, and strict
+  validation as Postgres; serialization via `BEGIN IMMEDIATE`
+  plus a savepoint per migration instead of an advisory lock;
+  `no-transaction` migrations pre-record dirty state.
+  `relora migrate` accepts SQLite URLs (`sqlite:app.db` or a
+  bare `.db` path); `relora check` remains Postgres-only and
+  says so. `relora_test::SqliteTestDb` provides in-memory /
+  temp-file / guarded-path isolation with DDL or migrations,
+  rollback/truncate, and recording.
+- MySQL evaluated and deferred (no implementation): no
+  `RETURNING`, non-column-targeted upsert conflicts, no
+  partial unique indexes, non-transactional DDL migrations.
+  See README Backends.
+- Backend feature gating: `relora-migrate`, `relora-test`,
+  and `relora-cli` gained `postgres`/`sqlite` features (both
+  on by default); the facade forwards its backend features to
+  `relora-migrate`. A SQLite-only build
+  (`--no-default-features --features sqlite`) now compiles no
+  Postgres driver or TLS stack in any crate, and vice versa.
+  `relora check` in a build without the `postgres` feature
+  reports that instead of failing to connect.
+
+### Fixed
+
+- Phase 5 audit fixes. SQLite URL parameters are honored
+  (`mode=ro`/`rw` never create the file, `mode=rwc` creates,
+  contradictory options are `InvalidConfig`, private-cache
+  in-memory URLs are rejected because pooled connections
+  would see different databases); new
+  `Database::connect_path` for literal file names and
+  `Database::from_pool_verified` for foreign pools. Pooled
+  SQLite connections are reset on release/acquire (open
+  transaction rolled back, attachments detached, temp
+  objects dropped, pragmas restored). `insert_many` is
+  atomic across heterogeneous column-set runs on both
+  backends (new defaulted `Executor::fetch_rows_atomic` hook;
+  custom executors that do not override it keep sequential,
+  non-atomic behavior). Binding `NaN` on SQLite is an
+  `Encode` error instead of silently storing `NULL`.
+  Relation key grouping follows each dialect's comparison
+  (SQLite keeps nanosecond timestamps, bool/integer and
+  text-spelling canonicalization). `SqliteTestDb` reserves
+  its file with `O_EXCL`, never follows a planted symlink or
+  sidecar, cleans up after setup failure, and deletes only
+  the exact file it created. The SQLite migrator rejects
+  transaction-control statements before executing anything,
+  maps no-transaction bookkeeping failures to
+  `DirtyRecordFailed` and lock re-acquire contention to
+  `LockTimeout`, and gained
+  `MigratorOptions::sqlite_disable_foreign_keys` for
+  table-rebuild migrations (verified with
+  `foreign_key_check`); adding that field breaks exhaustive
+  `MigratorOptions` struct literals — use
+  `..MigratorOptions::default()`. Pool/busy/lock timeouts are
+  bounded at 24 hours (`InvalidConfig`/`InvalidOptions`).
+  `relora migrate status`/`validate` are read-only on SQLite
+  (no file creation, no WAL conversion) and URL routing
+  handles query strings and uppercase schemes.
+  `Error::LockTimeout`'s display is dialect-neutral.
+- Phase 5 audit-2 fixes. The SQLite migrator's
+  transaction-control scan uses SQLite's non-nesting block
+  comments (`/* /* */ COMMIT;` is caught), rejects
+  session-pragma assignments in migrations
+  (`Error::SessionPragma`), and resets session state
+  (pragmas, attachments, temp objects) before the run and
+  after every migration. Every `:memory:` URL spelling
+  (`file::memory:`, percent-encoded forms and parameter
+  values) is recognized as shared-cache in-memory with a
+  keepalive, and `cache=private` is rejected in all of
+  them; duplicate/contradictory `immutable`/`mode`
+  parameters are `InvalidConfig`, and
+  `Database::connect_path(":memory:")` is rejected instead
+  of silently opening an in-memory database. Pool reset
+  restores a configured `busy_timeout` of zero, the
+  `locking_mode`/`trusted_schema`/
+  `reverse_unordered_selects`/`recursive_triggers`
+  pragmas, temp objects named like `sqliteXshadow`, and
+  the configured journal mode in both directions
+  (`wal = false` enforces DELETE). `insert_many` decodes
+  `RETURNING` rows and validates their count inside the
+  atomic boundary (`Executor::fetch_rows_atomic` gained a
+  validator parameter — custom implementations must run it
+  before committing), so trigger-skipped rows
+  (`RAISE(IGNORE)` / `RETURN NULL`) and decode failures
+  roll back. `SqliteTestDb` reserves and identity-checks
+  its `-wal`/`-shm` sidecars (a planted sidecar is never
+  deleted, sidecar symlinks are refused even under
+  `allow_unsafe`), and its truncate resets AUTOINCREMENT
+  sequences case-insensitively. A SQLite-only `relora-cli`
+  build's dev graph no longer pulls the Postgres driver.
+- Phase 5 audit-3 fixes. A percent-encoded `?` inside a
+  `file:` SQLite filename (`file:app.db%3Fmode%3Drwc`,
+  `file::memory:%3Fcache%3Dprivate`, any embedded URI
+  parameter) is `InvalidConfig` instead of embedding
+  parameters SQLite honored over the declared mode/cache
+  and the CLI's forced read-only connect. Pool reset now
+  restores the full migrator session-pragma baseline
+  (`count_changes`, `legacy_alter_table`, `temp_store`,
+  `cache_size`, `mmap_size`, `automatic_index`, column-name
+  pragmas, `analysis_limit`, `cell_size_check`,
+  `wal_autocheckpoint`, `journal_size_limit`,
+  `checkpoint_fullsync`), and the migrator reset gained
+  `checkpoint_fullsync`. `SqliteTestDb` reserves/vets and
+  identity-checks the `-journal` sidecar alongside
+  `-wal`/`-shm`; sidecars absent at setup beside an
+  existing file are reserved so a swapped-in sidecar is
+  preserved by cleanup, never deleted through SQLite's
+  close. Migration SQL scanning covers
+  `CREATE TRIGGER IF NOT EXISTS` bodies, and
+  `has_executable_sql` treats block comments as
+  non-nesting, matching SQLite and the
+  transaction-control scanner.
+- Phase 5 audit-4 fixes. The session-pragma set is
+  complete: pool reset and the migrator's session reset
+  restore `read_uncommitted`, `secure_delete`,
+  `cache_spill`, `max_page_count`, `threads`,
+  `soft_heap_limit`, and `legacy_file_format` to their
+  baselines, and migrations setting any of them are
+  rejected pre-execution (`Error::SessionPragma`). A
+  `?vfs=` SQLite URL parameter is `InvalidConfig`
+  instead of being handed to SQLite (`vfs=unix-none`
+  disables locking). Migration SQL scanning no longer
+  splits statements on a `;` inside a quoted identifier,
+  and the CLI recognizes percent-encoded in-memory
+  SQLite URLs in routing and its read-only commands.
+- Phase 5 audit-5 fixes. The session-pragma set was
+  re-audited against the bundled SQLite's full
+  `PRAGMA pragma_list`: `checkpoint_fullsync` was a
+  misspelling of `checkpoint_fullfsync` (unknown pragmas
+  are silently ignored, so the scan and resets never
+  covered it), and `fullfsync`,
+  `empty_result_callbacks`, `default_cache_size` (the
+  persistent header cookie is cleared when non-pristine,
+  not just the session `cache_size`), `auto_vacuum` /
+  `page_size` / `encoding`, `temp_store_directory` /
+  `data_store_directory` / `lock_proxy_file`, and
+  `schema_version` are now rejected in migrations and
+  reset by the pool/migrator baselines where a reset can
+  undo them. `hard_heap_limit` is rejected in migrations
+  only: it is process-global and the pragma can only
+  lower it, so no reset can undo raw SQL setting it
+  (likewise `schema_version`'s persistent cookie).
+  The two `postgres_crud` integration tests, which share
+  one table through drop-and-recreate setup, are
+  serialized on a lock instead of racing in parallel.
+- Phase 5 audit-6 fixes. The migrator's session-pragma
+  scan strips an `EXPLAIN` / `EXPLAIN QUERY PLAN` prefix
+  and UTF-8 BOMs before scanning: SQLite applies a
+  pragma assignment while preparing an `EXPLAIN` and
+  skips a BOM before a statement, so
+  `EXPLAIN PRAGMA hard_heap_limit = ...` and
+  BOM-prefixed `PRAGMA ...` previously bypassed
+  rejection (the former lowers a process-global limit
+  no reset can undo). The marker and executable-SQL
+  scanners likewise treat a BOM as whitespace, so a
+  BOM-saved file's `relora:no-transaction` /
+  `relora:irreversible` markers are recognised and
+  BOM-only SQL is empty, not a silent no-op. Pool and
+  migrator reset batches now also set
+  `activate_extensions = OFF` (it was in the rejection
+  set but missing from both batches).
+- Phase 5 audit-7 fixes. The SQLite migrator's
+  session-pragma scan recognizes a single-quoted pragma
+  name/schema (`PRAGMA 'foreign_keys' = OFF`,
+  `PRAGMA main.'foreign_keys' = OFF`,
+  `PRAGMA 'main'.foreign_keys = OFF`), which SQLite
+  executes but the scan previously blanked as an ordinary
+  string literal; those spellings — including under
+  `EXPLAIN` / `EXPLAIN QUERY PLAN` and after a BOM — are
+  now rejected pre-execution (`Error::SessionPragma`).
+  Single-quoted pragma reads, persistent header pragmas
+  (`user_version`, `application_id`), and ordinary string
+  literals holding pragma text remain allowed.
+- Phase 5 audit-8 fixes. The migrator's session reset
+  clears `temp_store_directory`, `data_store_directory`,
+  and `lock_proxy_file` only outside a transaction (entry
+  and `no-transaction` resets): `temp_store_directory` is
+  process-global, so a second connection setting it
+  mid-run made the per-migration in-transaction clear
+  fail ("temporary storage cannot be changed from within
+  a transaction") and intermittently failed an
+  otherwise-applied migration. A mid-run set is now
+  deferred to the next outside-transaction reset instead
+  of being cleared — or failed on — inside the run's
+  transaction. The `relora-sqlite` pool reset is
+  unchanged: it always runs outside a transaction, where
+  the clear is legal.
+- Phase 5 audit-9 fixes. Every SQLite migrator entry
+  point first rolls back, best-effort, any transaction
+  raw SQL left open on the pooled connection: inside such
+  a transaction the locked paths' entry reset was not
+  actually outside a transaction (`foreign_keys` silently
+  no-oped, clearing `temp_store_directory` could fail,
+  `synchronous` could not change) and `BEGIN IMMEDIATE`
+  could not start, while `status_sqlite` reported the
+  uncommitted phantom tracking state as applied.
+  Tracking-table reads are `main.`-qualified, so a temp
+  shadow of `_relora_migrations` cannot fake applied
+  state either. `status_sqlite` still neither detaches
+  nor session-resets, so it stays usable on a read-only
+  or single-connection in-memory pool.
+- Phase 5 audit-10 fixes. `run_sqlite` / `revert_sqlite`
+  / `repair_sqlite` on a bare in-memory pool (no
+  `relora-sqlite` keepalive outside the pool) no longer
+  destroy the database they just migrated: the locked
+  paths detach their connection and close it afterwards,
+  and a shared-cache in-memory database is dropped when
+  its last connection closes. Entry now detects an
+  in-memory (or temporary) `main` database and holds a
+  second pooled connection open as a keepalive for the
+  whole locked run when the pool permits; a
+  `max_connections = 1` pool cannot spare one, so the run
+  is refused before anything applies with the new
+  `Error::InMemoryPoolTooSmall`, leaving the database
+  untouched (raise `max_connections` to at least 2, or
+  use a file database; `status_sqlite` is unaffected).
+  A `cache=private` in-memory pool remains unsupported
+  for pooled migrations, as each connection sees a
+  different database. Also corrected the
+  `Database::connect_path` documentation: an empty path
+  and `":memory:"` are rejected (they never delegated to
+  the in-memory form), as are non-UTF8 paths.
+- Phase 5 audit-11 fixes. Shared-cache in-memory lock
+  contention (`SQLITE_LOCKED`, which bypasses
+  `busy_timeout`) is now waited out until the configured
+  timeout everywhere instead of failing instantly with a
+  cryptic error or hanging: migrator entry (pool
+  acquires, in-memory detection, keepalive acquire,
+  entry reset + `BEGIN IMMEDIATE`), `status_sqlite`,
+  lock re-acquires, tracking reads/writes, commits, and
+  transactional migrations (retried inside their
+  savepoint) are deadline-bound by `lock_timeout` and
+  surface `Error::LockTimeout`; concurrent migrators
+  serialize or time out cleanly. `relora-sqlite`
+  statements, transaction begins, stream first rows,
+  and the pool reset gate likewise retry until
+  `busy_timeout` (the reset previously discarded and
+  reopened connections until the acquire timeout, and
+  a deferred reset can no longer leak a poisoned
+  connection into user SQL). A poisoned idle connection
+  holding the lock is rolled back whichever entry role
+  reuses it. `cache=private` in-memory pools are now
+  detected at migrator entry and refused before
+  applying anything with the new
+  `Error::InMemoryPrivateCache`; keepalive acquire
+  failures name the remedy (raise `max_connections` or
+  release pooled connections) and are bounded by
+  `lock_timeout`.
+- Phase 5 audit-12 fixes. SQLite migrator entry and
+  `status_sqlite` now drain *all* idle pooled
+  connections on lock contention (`try_acquire` until
+  none are left), roll back any transaction raw SQL
+  left open on each, and hold them until entry (or the
+  status read) completes: draining only one idle
+  connection left a poisoned connection hiding behind
+  clean idle ones holding the schema lock, so entry
+  timed out on its own pool. Checked-out connections
+  are still never touched — a concurrent migrator
+  holding the lock is waited out. Entry session-reset
+  contention (the header-writing read-back pragmas)
+  is likewise waited out until `lock_timeout` instead
+  of returning an instant `LockTimeout` when
+  concurrent migrators race entry. The concurrent-
+  migrators test synchronizes on the lock actually
+  being held (probe-observed) and asserts applied
+  counts as the set {0, 1} in both legs, and CI runs
+  the `sqlite_lock` / `lock_contention` suites as
+  explicit targets.
+
 - Relation declarations (Phase 3 task 3.1, metadata only):
   `#[relora(has_many(name = "posts", target = Post,
   foreign_key = "author_id"))]` on the struct (likewise
