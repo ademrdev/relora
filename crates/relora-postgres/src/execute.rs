@@ -12,9 +12,13 @@ use sqlx::query::Query;
 use sqlx::{Encode, Postgres, Type};
 use uuid::Uuid;
 
-use crate::decode::decode_row;
+use crate::decode::{decode_row, decode_values};
 use crate::error_map::map_error;
 use crate::temporal::{PgDate, PgTime, PgTimestamp, date_encode_error, timestamp_encode_error};
+
+mod cache_key;
+
+use cache_key::cache_keyed_sql;
 
 /// A SQL NULL parameter with unspecified type (OID 0), so Postgres
 /// infers the type from context (the target column) instead of
@@ -175,81 +179,6 @@ pub(crate) fn bound_query(sql: &str, params: Vec<Value>) -> Result<PgQuery<'_>> 
     bind_params(sqlx::query(sqlx::AssertSqlSafe(sql)), params)
 }
 
-/// Appends a parameter-type signature comment to `sql`.
-///
-/// sqlx caches prepared statements per connection keyed by SQL
-/// text alone, ignoring the bound parameter types: the same
-/// SQL first prepared with an `i64` parameter and then executed
-/// with an `i32` parameter reuses the `int8` statement and
-/// fails server-side (SQLSTATE `08P01`, or a misread binary
-/// parameter), poisoning any enclosing transaction. The same
-/// collision arises from generated SQL alone — for example an
-/// `IN` list over an `f32` column bound first with `i32` keys
-/// and then with `i64` keys. Keying the statement cache by
-/// SQL *and* parameter types (via a trailing comment, which
-/// Postgres ignores) keeps prepared-statement caching while
-/// making each type signature prepare its own statement. The
-/// signature names types only, never values, and is visible
-/// in server-side statement text (`pg_stat_activity`).
-fn cache_keyed_sql(sql: &str, params: &[Value]) -> String {
-    let mut keyed = String::with_capacity(sql.len() + 24 + params.len() * 8);
-    keyed.push_str(sql);
-    keyed.push_str("\n/*relora:params=");
-    for (index, param) in params.iter().enumerate() {
-        if index > 0 {
-            keyed.push(',');
-        }
-        keyed.push_str(param_type_name(param));
-    }
-    keyed.push_str("*/");
-    keyed
-}
-
-/// The Postgres type a value binds as, for
-/// [`cache_keyed_sql`]'s signature. Must stay in lockstep with
-/// [`bind_value`]: every distinct bound type needs a distinct
-/// name, and `Value::Null` binds with unspecified type.
-fn param_type_name(value: &Value) -> &'static str {
-    match value {
-        Value::Bool(_) => "bool",
-        Value::I16(_) => "int2",
-        Value::I32(_) => "int4",
-        Value::I64(_) => "int8",
-        Value::F32(_) => "float4",
-        Value::F64(_) => "float8",
-        Value::Text(_) => "text",
-        Value::Bytes(_) => "bytea",
-        Value::Uuid(_) => "uuid",
-        Value::Timestamp(_) => "timestamptz",
-        Value::Date(_) => "date",
-        Value::Time(_) => "time",
-        Value::Json(_) => "jsonb",
-        Value::Null => "null",
-        Value::Array { element, .. } => match element {
-            ArrayElementType::Bool => "bool[]",
-            ArrayElementType::I16 => "int2[]",
-            ArrayElementType::I32 => "int4[]",
-            ArrayElementType::I64 => "int8[]",
-            ArrayElementType::F32 => "float4[]",
-            ArrayElementType::F64 => "float8[]",
-            ArrayElementType::Text => "text[]",
-            ArrayElementType::Bytes => "bytea[]",
-            ArrayElementType::Uuid => "uuid[]",
-            ArrayElementType::Timestamp => "timestamptz[]",
-            ArrayElementType::Date => "date[]",
-            ArrayElementType::Time => "time[]",
-            ArrayElementType::Json => "jsonb[]",
-            // A future element type errors in `bind_array`
-            // before execution; its signature never reaches
-            // the server.
-            _ => "unknown[]",
-        },
-        // A future variant errors in `bind_value` before
-        // execution; its signature never reaches the server.
-        _ => "unknown",
-    }
-}
-
 /// Fetches raw rows on one connection.
 pub(crate) async fn fetch_rows_on(
     conn: &mut PgConnection,
@@ -265,17 +194,36 @@ pub(crate) async fn fetch_rows_on(
     rows.iter().map(decode_row).collect()
 }
 
-/// Fetches and decodes models on one connection.
+/// Fetches rows as bare value lists on one connection: the
+/// index-decode fast path behind
+/// `Executor::fetch_values`, skipping the per-row column-name
+/// clones [`fetch_rows_on`] materializes for raw rows.
+/// Values and decode errors match `fetch_rows_on` exactly.
+pub(crate) async fn fetch_values_on(
+    conn: &mut PgConnection,
+    sql: &str,
+    params: Vec<Value>,
+) -> Result<Vec<Vec<Value>>> {
+    let param_count = params.len();
+    let rows = bound_query(sql, params)?
+        .fetch_all(conn)
+        .await
+        .map_err(|err| map_error("fetch rows", err))?;
+    tracing::debug!(params = param_count, rows = rows.len(), "fetched rows");
+    rows.iter().map(decode_values).collect()
+}
+
+/// Fetches and decodes models on one connection, decoding by
+/// column index (no column-name materialization; the model's
+/// metadata fixes the column order).
 pub(crate) async fn fetch_models_on<M: Model>(
     conn: &mut PgConnection,
     sql: &str,
     params: Vec<Value>,
 ) -> Result<Vec<M>> {
-    let rows = fetch_rows_on(conn, sql, params).await?;
+    let rows = fetch_values_on(conn, sql, params).await?;
     tracing::debug!(table = M::TABLE.name, rows = rows.len(), "fetched models");
-    rows.into_iter()
-        .map(|row| M::from_values(row.into_values()))
-        .collect()
+    rows.into_iter().map(M::from_values).collect()
 }
 
 /// Executes a statement on one connection, returning rows affected.
@@ -326,34 +274,6 @@ pub(crate) async fn fetch_scalar_i64_on(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn cache_key_distinguishes_parameter_types() {
-        // Same SQL, different parameter types: distinct cache
-        // keys, so sqlx never reuses a statement prepared for
-        // another type signature.
-        let i64_sql = cache_keyed_sql("SELECT $1", &[Value::I64(1)]);
-        let i32_sql = cache_keyed_sql("SELECT $1", &[Value::I32(1)]);
-        assert_ne!(i64_sql, i32_sql);
-        assert_eq!(i64_sql, "SELECT $1\n/*relora:params=int8*/");
-        assert_eq!(
-            cache_keyed_sql(
-                "SELECT $1, $2, $3",
-                &[
-                    Value::Text("x".to_owned()),
-                    Value::Null,
-                    Value::array(ArrayElementType::F32, vec![]).unwrap(),
-                ],
-            ),
-            "SELECT $1, $2, $3\n/*relora:params=text,null,float4[]*/"
-        );
-        assert_eq!(
-            cache_keyed_sql("SELECT 1", &[]),
-            "SELECT 1\n/*relora:params=*/"
-        );
-        // Values never appear in the signature.
-        assert!(!cache_keyed_sql("SELECT $1", &[Value::I64(41)]).contains("41"));
-    }
 
     #[test]
     fn mismatched_array_elements_are_encode_errors() {

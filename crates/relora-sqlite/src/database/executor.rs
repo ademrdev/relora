@@ -10,6 +10,7 @@ use relora_core::{
 use super::Database;
 use crate::execute::{
     execute_on, fetch_models_on, fetch_rows_atomic_on, fetch_rows_on, fetch_scalar_i64_on,
+    fetch_values_on,
 };
 use crate::stream::{StreamItem, produce_on, spawn_stream};
 
@@ -48,6 +49,18 @@ impl Executor for Database {
     async fn fetch_rows<'a>(&'a self, sql: Sql<'a>, params: Vec<Value>) -> Result<Vec<RawRow>> {
         let mut conn = self.acquire().await?;
         fetch_rows_on(&mut conn, self.busy_timeout, sql.as_str(), params).await
+    }
+
+    /// Index-decode fast path (no column-name clones); see
+    /// `Executor::fetch_values`.
+    #[tracing::instrument(skip_all, fields(params = params.len()))]
+    async fn fetch_values<'a>(
+        &'a self,
+        sql: Sql<'a>,
+        params: Vec<Value>,
+    ) -> Result<Vec<Vec<Value>>> {
+        let mut conn = self.acquire().await?;
+        fetch_values_on(&mut conn, self.busy_timeout, sql.as_str(), params).await
     }
 
     /// Atomic batch on one pinned pooled connection under a

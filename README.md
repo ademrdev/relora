@@ -548,9 +548,15 @@ format without rustls approximately 2.4–4.4x slower,
 Diesel 2.4–2.7x slower;
 SeaORM's dense `#[sea_orm::model]` format rebuilds slower still)
 and comparable single-row/bulk CRUD latency on Postgres, but the
-slowest eager loading (~2x diesel-async) and filtered list, and
-slower clean builds than Diesel. Full methodology, tables, and
-raw data: [BENCHMARKS.md](BENCHMARKS.md).
+slowest eager loading and filtered list, and slower clean builds
+than Diesel. Eager loading was ~2x diesel-async originally;
+after an optimization pass, a same-day re-run (competitors
+re-measured in the same sessions, but very wide round spreads
+and a different recorded host, so absolutes are not comparable
+across sessions) observed ~1.4x diesel-async and roughly
+SeaORM's level, still slowest by median — consistent with a
+narrower gap, by an amount that noisy data cannot pin down. Full methodology, tables, and raw data:
+[BENCHMARKS.md](BENCHMARKS.md).
 
 ## Deferred
 

@@ -15,9 +15,17 @@ methodology, and caveats live with each benchmark:
   [`raw-relora-anchor.json`](benches/compile-time/results/raw-relora-anchor.json),
   [`run.log`](benches/compile-time/results/run.log),
   methodology in [`benches/compile-time/README.md`](benches/compile-time/README.md)
-- Runtime: [`benches/runtime/results/runtime.md`](benches/runtime/results/runtime.md),
-  [`raw.json`](benches/runtime/results/raw.json),
-  methodology in [`benches/runtime/README.md`](benches/runtime/README.md)
+- Runtime: [`benches/runtime/results/runtime.md`](benches/runtime/results/runtime.md)
+  (the second eager-load re-run session, see below),
+  [`raw.json`](benches/runtime/results/raw.json) (same session),
+  re-run raw data in
+  [`raw-rerun-session1.json`](benches/runtime/results/raw-rerun-session1.json)
+  and
+  [`raw-rerun-session2.json`](benches/runtime/results/raw-rerun-session2.json),
+  methodology in [`benches/runtime/README.md`](benches/runtime/README.md).
+  The original runtime session's raw data was superseded in
+  `raw.json` by the re-run; its medians are preserved in the
+  tables below.
 
 > **Read the caveats before quoting any number.** Both runs were on
 > a shared, CPU-throttled VM (4 visible vCPUs, ~1.5-CPU quota,
@@ -29,7 +37,18 @@ methodology, and caveats live with each benchmark:
 > sensitivity session were wide (see below), so incremental
 > ratios from that session are approximate, not precise. Small differences
 > within the reported spread are noise. Re-run on a quiet,
-> dedicated machine before making absolute claims.
+> dedicated machine before making absolute claims. The
+> eager-load re-run later on 2026-12-21 (below) was noisier
+> still by its own recorded numbers — round-median spreads
+> reached 42–85% on eager load and pooled p95 latency was
+> ~65–70 ms against ~4–6 ms medians — and the recorded host
+> CPU differed from the original runtime session's, so its
+> absolute numbers are **not** comparable to the original
+> session's. (The raw re-run files record no load, memory,
+> or co-tenant measurements, so no cause for the noise is
+> claimed here.) Only the within-session ratios against the
+> competitors re-measured in the same sessions carry
+> information, and even those are approximate.
 
 ## Summary
 
@@ -65,16 +84,38 @@ Where Relora does well in these runs:
 
 Where Relora loses in these runs:
 
-- **Eager loading was the slowest**: loading 100 users with
-  10 posts each took a median 5,730.6 µs — about 2.0x diesel-async
-  (2,919.5 µs), 1.7x raw sqlx (3,462.2 µs), and 1.2x SeaORM
-  (4,718.2 µs). Caveat on the sqlx figure: the hand-written sqlx
-  version only counted posts per user in a `HashMap` instead of
-  building the per-user `Vec<Post>` grouping the ORMs return, so
-  it did strictly less in-memory work and is a floor, not an
-  equivalent implementation; the diesel-async and SeaORM gaps
-  are like-for-like. This is a real gap, not noise (round
-  spreads 3.4–10.7%).
+- **Eager loading was the slowest, and remained slowest by
+  median in the post-optimization re-run**: originally,
+  loading 100 users
+  with 10 posts each took a median 5,730.6 µs — about 2.0x
+  diesel-async (2,919.5 µs), 1.7x raw sqlx (3,462.2 µs), and
+  1.2x SeaORM (4,718.2 µs), a real gap, not noise (round
+  spreads 3.4–10.7%, as preserved in the tables below; the
+  original per-round raw file was superseded). After the
+  eager-load optimization (index-based row decode and
+  relation grouping; uncommitted working tree on base
+  `5c9c264`), a same-day re-run (two full-suite sessions of
+  11 rounds, competitors re-measured in the same sessions;
+  very wide round spreads, see below) put Relora at a
+  pooled median of 5,488.2 µs vs diesel-async 3,900.6 µs
+  (1.41x), raw sqlx 4,828.6 µs (1.14x), and SeaORM
+  5,309.5 µs (1.03x, within the noise). The absolute
+  before/after (5,730.6 → 5,488.2 µs) is **not** a measured
+  4% improvement: the recorded host CPU differed between
+  sessions and competitor absolutes also moved (eager-load
+  medians up 13–39% while single-row medians fell), so
+  absolutes credit or blame the machine, not the code. The
+  within-session ratios observed in both re-run sessions
+  were smaller than the original session's, which is
+  consistent with the gap having shrunk, but this data
+  cannot establish by how much — or rule out session
+  conditions that penalized the libraries unequally. Caveat on the sqlx figure in both sessions: the
+  hand-written sqlx version only counted posts per user in a
+  `HashMap` instead of building the per-user `Vec<Post>`
+  grouping the ORMs return, so it did strictly less in-memory
+  work and is a floor, not an equivalent implementation; the
+  diesel-async and SeaORM gaps are like-for-like. See
+  "Re-run after the eager-load optimization" below.
 - **Filtered list was the slowest by median**: `age >= 40 ORDER
   BY id LIMIT 100` took a median 775.0 µs vs diesel-async
   566.9 µs, sqlx 665.5 µs, and SeaORM 692.3 µs. The gap to
@@ -98,7 +139,9 @@ Where Relora loses in these runs:
 Nothing here shows Relora is the fastest ORM at runtime. It shows
 comparable CRUD latency, the fastest incremental rebuilds in this
 comparison, and two runtime operations (eager load, filtered list)
-where it is currently behind.
+where it is currently behind. The noisy post-optimization
+re-run below observed smaller eager-load ratios than the
+original session, without pinning down an improvement.
 
 ## Versions and machine
 
@@ -119,6 +162,17 @@ host as reported at run time); both are reproduced as recorded in
 the raw results rather than reconciled. Relora was built from the
 local path at `ba87c4b` (0.1.0 plus dependabot bumps), not the
 exact crates.io 0.1.0 artifact.
+
+The eager-load re-run (below) ran later on 2026-12-21 as two
+full-suite sessions (the second session's report is stamped
+2026-12-21T12:28:37+00:00; the raw files record no
+completion time for the first). Its recorded competitor
+versions match the table above, Postgres was 16.16 with the
+same recorded default settings, and the host was recorded
+as AMD EPYC 9D25 126-Core Processor, 4 CPUs visible,
+7,997 MiB RAM. Relora there was the
+uncommitted working tree on base `5c9c264` (the eager-load
+optimization), still version 0.1.0 — not a released artifact.
 
 ## Compile time
 
@@ -267,8 +321,10 @@ block. All four libraries compiled into one release binary
 (single-threaded Tokio, concurrency 1, localhost TCP, pool
 max 5 / min 1 for every library, pool checkout inside the timed
 region, each library's default prepared-statement behaviour).
-5 rounds per operation, library order rotated each round; reported
-latency is the median of per-round medians. Every iteration
+5 rounds per operation in the original session (11 rounds x
+two sessions in the eager-load re-run below), library order
+rotated each round; reported latency is the median of
+per-round medians. Every iteration
 asserted result shape, and checksums/row counts were verified
 across libraries. One non-default beyond pool size: SeaORM was
 connected with `sqlx_logging(false)`, disabling its default sqlx
@@ -293,7 +349,7 @@ its eager number does strictly less in-memory work and is a
 floor, not an equivalent implementation), and `aggregate_count`
 (`COUNT(*)` over users).
 
-### Results (median latency, µs; lower is better)
+### Results — original session (median latency, µs; lower is better)
 
 | Operation | Relora | SeaORM | diesel-async | raw sqlx | Relora vs fastest |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -305,12 +361,16 @@ floor, not an equivalent implementation), and `aggregate_count`
 | eager_load_100_users_x_10_posts | 5,730.6 | 4,718.2 | 2,919.5 | 3,462.2 | 1.96x |
 | aggregate_count | 1,596.7 | 1,627.9 | 1,605.3 | 1,619.2 | 1.00x |
 
-Per-round medians, spread, pooled p95, and ops/sec for every cell
-are in [`benches/runtime/results/runtime.md`](benches/runtime/results/runtime.md);
-per-iteration data and verifications are in
-[`raw.json`](benches/runtime/results/raw.json).
+This table is the original 5-round session (Relora at
+`ba87c4b`, before the eager-load optimization). Its per-round
+raw file was superseded by the re-run below, so the medians
+here and in the summary — and the original session's
+round ranges/spreads quoted in the reading notes — are the
+preserved record and cannot be re-derived from the raw
+files now in the repo. Re-run results, with their own raw
+files, follow the reading notes.
 
-### Reading these numbers
+### Reading these numbers (original session)
 
 - **Comparable CRUD**: single-row insert, find, and update sit
   within ~8–14% of raw sqlx and close to SeaORM; bulk insert
@@ -337,10 +397,114 @@ per-iteration data and verifications are in
   like-for-like). Both used the same
   batched, non-N+1 strategy as the others (2 queries for eager
   load), so the gap is in per-row/per-relation processing
-  overhead, and it is the clearest optimization target these
-  benchmarks found. Until it is fixed and re-measured, do not
-  choose Relora for eager-load-heavy workloads on performance
+  overhead, and it was the clearest optimization target these
+  benchmarks found. It has since been optimized and
+  re-measured in a much noisier session (next section),
+  where Relora remained slowest by median; do not choose
+  Relora for eager-load-heavy workloads on performance
   grounds.
+
+### Re-run after the eager-load optimization (2026-12-21, later same day)
+
+The optimization (uncommitted working tree on base `5c9c264`):
+relation loads and model fetches decode rows by column index
+without materializing column-name strings per row, Postgres
+skips the identity decode-coercion pass, relation grouping is
+index-based over one canonical-key map, `IN`-list rendering
+drops its intermediate bound-reference vector (values are
+still cloned once into the parameter list), and the
+prepared-statement cache-key signature run-length encodes
+repeated parameter types instead of spelling out every one.
+No supported-API or semantics change; the new executor
+plumbing is `#[doc(hidden)]` and defaulted (see
+CHANGELOG.md).
+
+Method: the same harness, schema, seed, operations, pools,
+and rotated library order as the original session (as
+recorded in the raw files' config), except **11 rounds
+instead of 5, run as two full-suite sessions**, so every
+library was interleaved 22 times per operation; competitor
+versions were unchanged and they were re-measured in the
+same sessions as the control. Reported re-run latency is the median of the 22
+per-round medians pooled across both sessions; per-session
+medians are shown for eager load. Raw data:
+[`raw-rerun-session1.json`](benches/runtime/results/raw-rerun-session1.json),
+[`raw-rerun-session2.json`](benches/runtime/results/raw-rerun-session2.json)
+(`raw.json` / `runtime.md` are session 2, as the harness
+wrote them). Every block was checksum- and row-count-verified
+as before.
+
+**The re-run was very noisy and absolutes are not
+comparable.** By the raw files' own numbers: eager-load
+round-median spreads were 42–85% per session, pooled p95
+eager latency was ~65–70 ms against ~4–6 ms medians, and
+the recorded host CPU (AMD EPYC 9D25) differed from the
+original session's (Intel Xeon Platinum 8321HC). The raw
+files record no load-average, memory, or co-tenant
+measurements, so this page claims no specific cause for
+the noise. Single-row pooled medians came out roughly
+2–3x lower than the original session's for every library,
+while eager-load competitor medians rose 13–39% — movement
+in opposite directions that no code change here explains,
+so a before/after absolute comparison would credit or
+blame the optimization for the session, not the code. The
+least-bad comparison is the within-session ratio to the
+competitors re-measured alongside, with the caveat that
+noisy conditions need not penalize every library equally.
+
+Eager load (`eager_load_100_users_x_10_posts`, median µs):
+
+| Library | Original (5 rounds) | Re-run session 1 (11) | Re-run session 2 (11) | Re-run pooled (22) | Pooled round range | Pooled spread |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Relora | 5,730.6 | 5,790.3 | 5,190.6 | 5,488.2 | 2,543.8–6,924.4 | 79.8% |
+| SeaORM | 4,718.2 | 5,702.5 | 4,918.3 | 5,309.5 | 2,953.8–7,367.4 | 83.1% |
+| diesel-async | 2,919.5 | 4,336.7 | 3,830.5 | 3,900.6 | 1,730.8–4,994.8 | 83.7% |
+| raw sqlx (floor, see caveat) | 3,462.2 | 4,953.9 | 4,683.9 | 4,828.6 | 3,222.9–5,998.9 | 57.5% |
+
+Relora relative to each competitor (ratio of medians;
+per-round paired median ratio in parentheses for the pooled
+re-run):
+
+| | vs SeaORM | vs diesel-async | vs raw sqlx |
+| --- | ---: | ---: | ---: |
+| Original session | 1.21x | 1.96x | 1.66x |
+| Re-run session 1 | 1.02x | 1.34x | 1.17x |
+| Re-run session 2 | 1.06x | 1.36x | 1.11x |
+| Re-run pooled | 1.03x (paired 1.06x) | 1.41x (paired 1.45x) | 1.14x (paired 1.21x) |
+
+Reading: Relora remained the slowest eager loader by median
+in both sessions, roughly tied with SeaORM (the 1.03–1.06x
+gap is well within the 42–85% round spreads), behind
+diesel-async by median (~1.4x pooled, vs ~2.0x originally;
+slower in 19 of 22 paired rounds) and behind the sqlx
+floor (~1.1–1.2x, vs 1.66x originally, with the grouping
+caveat). Smaller observed ratios in both sessions are
+consistent with the optimization having narrowed the gap,
+but they are **not** a measurement of by how much: the
+original session ran on a different recorded host, its
+per-round raw data was superseded, and noisy conditions
+need not penalize every library's CPU profile equally. A
+quiet-machine re-run is still needed before quoting an
+improvement percentage.
+
+The rest of the suite was re-run too, but at these spreads
+it cannot replace the original table: pooled
+22-round medians (µs) were insert_single 134.5 / 138.8 /
+259.4 / 136.2, find_by_pk 90.4 / 95.5 / 68.7 / 86.8,
+filtered_list_limit_100 322.2 / 260.2 / 205.2 / 293.4,
+update_by_pk 137.3 / 141.7 / 289.1 / 130.9,
+bulk_insert_1000 32,626.2 / 19,026.8 / 15,758.5 / 15,999.4,
+aggregate_count 1,220.4 / 1,257.9 / 961.5 / 1,245.4
+(Relora / SeaORM / diesel-async / raw sqlx), with pooled
+round-median spreads of 73–667%. In particular the pooled
+bulk figure mixes session 1 (Relora median 52,974.9 µs vs
+competitors 17,717.1–23,713.0 µs) with session 2, where
+the medians were close (Relora 11,578.3 µs vs competitors
+9,380.5–11,535.9 µs, all with wide spreads); neither
+session alone, nor the pool, supports a bulk-insert
+ranking. The original session's table above remains the
+quotable runtime comparison; this re-run only adds an
+approximate, noisy read on the eager-load gap.
 
 ## Caveats
 
@@ -350,7 +514,15 @@ per-iteration data and verifications are in
   was also killed once by a service restart after round 1 and
   resumed; round order and raw values are unaffected). Prefer
   same-round ratios and medians; treat differences within the
-  reported spread as noise.
+  reported spread as noise. The eager-load re-run was
+  noisier by its recorded numbers: round-median spreads
+  reached 42–85% on eager load (57.5–667% pooled across the
+  suite), pooled p95 eager latency was ~65–70 ms, and the
+  recorded host CPU differed from the original runtime
+  session's; the raw files record no load or co-tenant
+  data, so no cause is claimed. Its absolutes must not be
+  compared with the original session's, and its ratios are
+  approximate.
 - **Fixed build order in the original compile run.** Every clean
   round built in the same order (relora, seaorm, diesel; 10-model
   apps then 50-model apps), and incremental runs likewise went
@@ -388,9 +560,12 @@ per-iteration data and verifications are in
   not tuned — with one exception: SeaORM's
   `sqlx_logging(false)` (see runtime methodology).
 - Relora was measured from the local workspace at `ba87c4b`
-  (0.1.0 plus dependabot bumps), not the exact crates.io 0.1.0
-  artifact. Competitor versions are the latest on crates.io at
-  run time, exact-pinned in each benchmark's manifests/lockfiles.
+  (0.1.0 plus dependabot bumps) in the original sessions, and
+  from the uncommitted eager-load-optimization working tree
+  on base `5c9c264` in the re-run — neither is the exact
+  crates.io 0.1.0 artifact. Competitor versions are the latest
+  on crates.io at run time, exact-pinned in each benchmark's
+  manifests/lockfiles.
 
 ## Reproducing
 
@@ -414,8 +589,11 @@ python3 run.py --apps seaorm-classic-10,seaorm-classic-50 \
 ```
 
 Runtime (starts a throwaway Postgres cluster, builds with
-`cargo build --release --locked`, runs 5 rounds; `--quick` is a
-smoke test whose numbers are not quotable):
+`cargo build --release --locked`, runs 5 rounds by default;
+`--quick` is a smoke test whose numbers are not quotable).
+The eager-load re-run used two sessions of
+`python3 run.py --rounds 11`, saving each session's
+`results/raw.json` aside before the next overwrote it:
 
 ```sh
 cd benches/runtime

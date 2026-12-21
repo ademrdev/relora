@@ -44,7 +44,7 @@ use relora_core::{Error, Model, ModelStream, Result, Stream, Value};
 use sqlx::postgres::PgConnection;
 use tokio::sync::mpsc::{Receiver, Sender, channel};
 
-use crate::decode::decode_row;
+use crate::decode::decode_values;
 use crate::error_map::map_error;
 use crate::execute::bound_query;
 
@@ -237,7 +237,7 @@ pub(crate) async fn produce_on<M: Model>(
             break; // exhausted: nothing left to drain
         };
         let mapped = match item {
-            Ok(row) => decode_row(&row).and_then(|row| M::from_values(row.into_values())),
+            Ok(row) => decode_values(&row).and_then(M::from_values),
             Err(error) => Err(map_error("stream rows", error)),
         };
         if let (Some(state), Err(err)) = (&aborted, &mapped) {

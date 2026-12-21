@@ -8,7 +8,7 @@
 
 use crate::dialect::Dialect;
 use crate::error::{Error, Result};
-use crate::sql::quote_ident;
+use crate::sql::write_quoted_ident;
 use crate::value::Value;
 
 /// Bound-parameter budget for one statement's `IN` list on
@@ -204,30 +204,51 @@ impl Condition {
                 // NULL in an IN list never matches via IN itself;
                 // render it as an explicit OR IS NULL so
                 // `in_list([Some(x), None])` matches NULL rows too.
-                let has_null = values.iter().any(Value::is_null);
-                let bound: Vec<&Value> = values.iter().filter(|v| !v.is_null()).collect();
-                if params.len() + bound.len() > dialect.max_params() {
+                // Count first, then render in a second pass: no
+                // intermediate vector of bound references, and
+                // both output buffers are reserved exactly once.
+                let bound_len = values.iter().filter(|v| !v.is_null()).count();
+                let has_null = bound_len != values.len();
+                if params.len() + bound_len > dialect.max_params() {
                     return Err(Error::invalid_query(format!(
-                        "in_list of {} values exceeds the {} bound-parameter budget; chunk the list",
-                        bound.len(),
+                        "in_list of {bound_len} values exceeds the {} bound-parameter budget; chunk the list",
                         dialect.max_params()
                     )));
                 }
-                if bound.is_empty() {
+                if bound_len == 0 {
                     write_qualified_column(out, qualifier, column)?;
                     out.push_str(" IS NULL");
                     return Ok(());
                 }
+                // Reserve the rendered size up front so the
+                // list renders in one allocation, sized by
+                // the actual placeholder width: `?` on
+                // SQLite, `$<index>` on Postgres (the widest
+                // index this list reaches), plus the `, `
+                // separator and the column/keyword framing.
+                // (bound_len is already budget-checked above,
+                // so this cannot overflow.)
+                let placeholder_len = match dialect {
+                    // `$` plus the widest index's digits
+                    // (the sum is at least 1 here).
+                    Dialect::Postgres => 2 + (params.len() + bound_len).ilog10() as usize,
+                    Dialect::Sqlite => 1,
+                };
+                out.reserve(bound_len * (placeholder_len + 2) + column.len() + 16);
+                params.reserve(bound_len);
                 if has_null {
                     out.push('(');
                 }
                 write_qualified_column(out, qualifier, column)?;
                 out.push_str(" IN (");
-                for (i, value) in bound.iter().enumerate() {
-                    if i > 0 {
+                let mut first = true;
+                for value in values.iter().filter(|v| !v.is_null()) {
+                    if first {
+                        first = false;
+                    } else {
                         out.push_str(", ");
                     }
-                    params.push((*value).clone());
+                    params.push(value.clone());
                     dialect.write_placeholder(out, params.len());
                 }
                 out.push(')');
@@ -284,13 +305,32 @@ impl Condition {
         params: &mut Vec<Value>,
     ) -> Result<String> {
         let mut out = String::new();
+        Self::write_all_into(dialect, conditions, &mut out, params)?;
+        Ok(out)
+    }
+
+    /// [`Condition::write_all_for`] appended to `out`, so
+    /// statement rendering builds one string instead of a
+    /// filters string copied into the statement. Every
+    /// condition renders non-empty, so a non-empty list
+    /// always appends something.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::InvalidQuery`] for invalid identifiers.
+    pub(crate) fn write_all_into(
+        dialect: Dialect,
+        conditions: &[Condition],
+        out: &mut String,
+        params: &mut Vec<Value>,
+    ) -> Result<()> {
         for (i, condition) in conditions.iter().enumerate() {
             if i > 0 {
                 out.push_str(" AND ");
             }
-            condition.write_sql_for(dialect, &mut out, params)?;
+            condition.write_sql_for(dialect, out, params)?;
         }
-        Ok(out)
+        Ok(())
     }
 }
 
@@ -363,11 +403,10 @@ fn write_comparison(
 /// quoting both identifiers.
 fn write_qualified_column(out: &mut String, qualifier: Option<&str>, column: &str) -> Result<()> {
     if let Some(qualifier) = qualifier {
-        out.push_str(&quote_ident(qualifier)?);
+        write_quoted_ident(out, qualifier)?;
         out.push('.');
     }
-    out.push_str(&quote_ident(column)?);
-    Ok(())
+    write_quoted_ident(out, column)
 }
 
 impl std::ops::Not for Condition {

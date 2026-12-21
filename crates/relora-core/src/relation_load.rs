@@ -7,8 +7,10 @@
 //! then groups the fetched targets by key in memory. Parents
 //! sharing a key share one slot; null keys (a nullable
 //! `belongs_to` foreign key, or a null referenced column) load
-//! as empty/`None` without querying. Targets are fetched through
-//! the ordinary query builder, so soft-deleted targets are
+//! as empty/`None` without querying. Targets are fetched with
+//! the same generated `SELECT` the query builder renders
+//! (decoded by column index, no column-name materialization),
+//! so soft-deleted targets are
 //! excluded and identifiers are validated/quoted as usual;
 //! ordering is target primary key ascending for determinism.
 //!
@@ -19,8 +21,8 @@
 //! an `i64` or `f64` referenced column), `TIMESTAMPTZ`/`TIME`
 //! keys floor to microsecond precision, `JSONB` numbers
 //! compare numerically at any depth, and NaN array elements
-//! match. Deduplication and grouping are hash-based over the
-//! canonical form. A fetched row whose key matches no parent
+//! match. Deduplication is one hash map from canonical key
+//! to slot index; grouping after that is plain indexing. A fetched row whose key matches no parent
 //! key is an error, never silently dropped: Postgres matched
 //! it in the `IN` list, so dropping it would lose a row the
 //! database said belongs to a parent (this also surfaces
@@ -43,14 +45,14 @@
 //! To-one multiplicity is checked before descending, so a
 //! violating level errors without deeper queries.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use crate::condition::{Condition, Direction, Order};
 use crate::error::{Error, Result};
 use crate::executor::Executor;
 use crate::include_set::IncludeSet;
-use crate::key_map::CanonicalKey;
+use crate::key_map::{CanonicalKey, FxHashMap, fx_hash_map_with_capacity};
 use crate::loaded::{Loaded, RelationSlot};
 use crate::model::Model;
 use crate::relation::{Relation, RelationKind, RelationMarker, RelationMeta};
@@ -184,91 +186,109 @@ async fn load_relation_slots_chunked<S: Model, T: Model + 'static, Nested: Inclu
     check_no_duplicates(nested)?;
     let keys = validate::<S, T>(meta, expected)?;
     let dialect = executor.dialect_erased();
-    // Parent keys in canonical form; `None` for a null key,
-    // which loads empty without querying. Only the key column
-    // is converted per parent (`value_at`), never every column.
-    let mut parent_keys: Vec<Option<CanonicalKey>> = Vec::with_capacity(parents.len());
-    // Deduplicated keys to bind, in first-seen order, keeping
-    // an original (uncanonicalized) value for binding so the
-    // parameter type matches the parent column. Hash-based:
-    // deduplication is linear, not a scan per parent.
-    let mut distinct: Vec<(CanonicalKey, Value)> = Vec::new();
-    let mut seen: HashSet<CanonicalKey> = HashSet::new();
+    // Index-based grouping: each distinct parent key gets a
+    // slot index (first-seen order); parents record only their
+    // slot index (`None` for a null key, which loads empty
+    // without querying), and fetched rows resolve to a slot
+    // index once. Grouping is then plain `Vec` indexing —
+    // beyond the one canonical key built per parent/fetched
+    // row for the map, no further key clones and no
+    // second/third hash maps for groups and slots. Only the
+    // key column is converted per parent (`value_at`), never
+    // every column.
+    let mut parent_slots: Vec<Option<usize>> = Vec::with_capacity(parents.len());
+    // Pre-size for the common case (most parents distinct)
+    // but cap the guess: parents.len() is only an upper bound
+    // on distinct keys, and a load of many parents sharing a
+    // few keys (or mostly null) should not allocate a map and
+    // vector sized for all of them. Past the cap both grow
+    // amortized, which is noise next to the query itself.
+    let distinct_guess = parents.len().min(1024);
+    // Deduplicated keys to bind, in first-seen (slot) order,
+    // keeping an original (uncanonicalized) value for binding
+    // so the parameter type matches the parent column.
+    let mut distinct: Vec<Value> = Vec::with_capacity(distinct_guess);
+    // Canonical key -> slot index. The one hash map in the
+    // load, FxHash-keyed with a per-load randomized seed
+    // (keys can be attacker-influenced stored values; see
+    // `key_map::hash` for the bounded trade-off).
+    let mut index_of: FxHashMap<CanonicalKey, usize> = fx_hash_map_with_capacity(distinct_guess);
     for parent in parents {
-        let original = parent.value_at(keys.parent_index);
-        let canonical = match &original {
-            Some(value) if !value.is_null() => Some(CanonicalKey::new(
-                dialect,
-                value,
-                keys.parent_ty,
-                keys.target_ty,
-            )),
+        let slot = match parent.value_at(keys.parent_index) {
+            Some(value) if !value.is_null() => {
+                let canonical = CanonicalKey::new(dialect, &value, keys.parent_ty, keys.target_ty);
+                Some(match index_of.entry(canonical) {
+                    Entry::Occupied(entry) => *entry.get(),
+                    Entry::Vacant(entry) => {
+                        let index = distinct.len();
+                        entry.insert(index);
+                        distinct.push(value);
+                        index
+                    }
+                })
+            }
             _ => None,
         };
-        if let (Some(canonical), Some(original)) = (&canonical, original)
-            && seen.insert(canonical.clone())
-        {
-            distinct.push((canonical.clone(), original));
-        }
-        parent_keys.push(canonical);
+        parent_slots.push(slot);
     }
     if distinct.is_empty() {
         let empty = empty_slot::<T, Nested>(meta.kind);
         return Ok(parents.iter().map(|_| Arc::clone(&empty)).collect());
     }
 
-    let fetched = fetch_targets::<T>(meta, &keys, &distinct, executor, chunk_size).await?;
+    let distinct_len = distinct.len();
+    let fetched = fetch_targets::<T>(meta, &keys, distinct, executor, chunk_size).await?;
 
-    // Every fetched row must group back to a parent. A row
+    // Resolve every fetched row to its slot index. A row
     // whose key matches no parent key was matched by the
     // database (or returned by a custom executor outside the
     // `IN` list); dropping it would silently lose data, so it
     // is an error instead. Checked before multiplicity and
-    // before descending into nested loaders.
-    for (key, _) in &fetched {
-        if !seen.contains(key) {
+    // before descending into nested loaders. The per-slot
+    // counts also pre-size the groups below.
+    let mut counts: Vec<usize> = vec![0; distinct_len];
+    let mut indexed: Vec<(usize, T)> = Vec::with_capacity(fetched.len());
+    for (key, target) in fetched {
+        let Some(&index) = index_of.get(&key) else {
             return Err(unmatched_error::<T>(meta));
-        }
+        };
+        counts[index] += 1;
+        indexed.push((index, target));
     }
+    // The canonical keys have done their work; free the map
+    // before nested loading allocates its own.
+    drop(index_of);
 
     // To-one multiplicity is checked before descending, so a
     // violating level errors without running nested queries.
-    if !meta.kind.is_to_many() {
-        let mut counts: HashMap<&CanonicalKey, usize> = HashMap::new();
-        for (key, _) in &fetched {
-            let count = counts.entry(key).or_default();
-            *count += 1;
-            if *count > 1 {
-                return Err(Error::MultipleRows {
-                    table: T::TABLE.name.to_owned(),
-                });
-            }
-        }
+    if !meta.kind.is_to_many() && counts.iter().any(|&count| count > 1) {
+        return Err(Error::MultipleRows {
+            table: T::TABLE.name.to_owned(),
+        });
     }
 
-    let loaded = attach_nested::<T, Nested>(fetched, nested, executor).await?;
+    let loaded = attach_nested::<T, Nested>(indexed, nested, executor).await?;
 
-    // Group by canonical key in a hash map (fetch order is
-    // primary-key order within a key, as each key falls in one
-    // chunk), then one slot per distinct key; parents sharing
-    // a key share it.
-    let mut groups: HashMap<CanonicalKey, Vec<Loaded<T, Nested>>> = HashMap::new();
-    for (key, row) in loaded {
-        groups.entry(key).or_default().push(row);
+    // Group by slot index (fetch order is primary-key order
+    // within a key, as each key falls in one chunk), then one
+    // slot per distinct key; parents sharing a key share the
+    // same `Arc` slot.
+    let mut groups: Vec<Vec<Loaded<T, Nested>>> = counts
+        .iter()
+        .map(|&count| Vec::with_capacity(count))
+        .collect();
+    for (index, row) in loaded {
+        groups[index].push(row);
     }
-    let mut slots: HashMap<CanonicalKey, RelationSlot> = HashMap::new();
-    for (canonical, _) in &distinct {
-        let group = groups.remove(canonical).unwrap_or_default();
-        let slot = build_slot::<T, Nested>(meta, group)?;
-        slots.insert(canonical.clone(), slot);
+    let mut slots: Vec<RelationSlot> = Vec::with_capacity(groups.len());
+    for group in groups {
+        slots.push(build_slot::<T, Nested>(meta, group)?);
     }
     let empty = empty_slot::<T, Nested>(meta.kind);
-    Ok(parent_keys
+    Ok(parent_slots
         .iter()
-        .map(|key| match key {
-            Some(key) => slots
-                .get(key)
-                .map_or_else(|| Arc::clone(&empty), Arc::clone),
+        .map(|slot| match slot {
+            Some(index) => Arc::clone(&slots[*index]),
             None => Arc::clone(&empty),
         })
         .collect())
@@ -288,14 +308,34 @@ async fn load_relation_slots_chunked<S: Model, T: Model + 'static, Nested: Inclu
 async fn fetch_targets<T: Model>(
     meta: RelationMeta,
     keys: &RelationKeys,
-    distinct: &[(CanonicalKey, Value)],
+    distinct: Vec<Value>,
     executor: &(dyn ErasedExecutor + Send + Sync),
     chunk_size: usize,
 ) -> Result<Vec<(CanonicalKey, T)>> {
     let dialect = executor.dialect_erased();
-    let mut fetched: Vec<(CanonicalKey, T)> = Vec::new();
-    for chunk in distinct.chunks(chunk_size.max(1)) {
-        let values: Vec<Value> = chunk.iter().map(|(_, original)| original.clone()).collect();
+    // One fetched row per distinct key is the to-one shape
+    // and a reasonable floor for has-many; reserve that much
+    // (capped, like the distinct-key guess, so a huge key set
+    // with few matches does not over-allocate) and let the
+    // vector grow amortized past it.
+    let mut fetched: Vec<(CanonicalKey, T)> = Vec::with_capacity(distinct.len().min(1024));
+    // Consume the bind values chunk by chunk through the
+    // iterator, moving each into its `IN` condition instead
+    // of cloning it there: rendering then clones each value
+    // once into the parameter list (the condition API is
+    // borrowed), not twice. Iterating is linear in the key
+    // count; repeatedly draining the front of the vector
+    // would shift the remainder every chunk (quadratic in
+    // chunks), and `split_off` would copy the tail instead.
+    // Each chunk collects into its own exactly-sized vector
+    // (the take iterator's size hint is exact).
+    let chunk_size = chunk_size.max(1);
+    let mut distinct = distinct.into_iter();
+    loop {
+        let values: Vec<Value> = distinct.by_ref().take(chunk_size).collect();
+        if values.is_empty() {
+            break;
+        }
         let mut conditions = vec![Condition::In {
             column: keys.target_column,
             values,
@@ -320,17 +360,11 @@ async fn fetch_targets<T: Model>(
                 lock: None,
             },
         )?;
-        let rows = executor.fetch_rows_erased(sql, params).await?;
+        let rows = executor.fetch_values_erased(sql, params).await?;
         let targets: Vec<T> = rows
             .into_iter()
-            .map(|row| {
-                let raw = row.into_values();
-                crate::model::check_value_count(&T::TABLE, &raw)?;
-                let values = raw
-                    .into_iter()
-                    .zip(T::TABLE.columns.iter())
-                    .map(|(value, column)| dialect.coerce_decoded(column, value))
-                    .collect::<Result<Vec<_>>>()?;
+            .map(|raw| {
+                let values = crate::model::coerce_model_values(dialect, &T::TABLE, raw)?;
                 T::from_values(values)
             })
             .collect::<Result<Vec<_>>>()?;
@@ -356,10 +390,10 @@ async fn fetch_targets<T: Model>(
 /// this level fetched no rows — an empty intermediate level
 /// stops the descent.
 async fn attach_nested<T: Model, Nested: IncludeSet>(
-    fetched: Vec<(CanonicalKey, T)>,
+    fetched: Vec<(usize, T)>,
     nested: &[Box<dyn RelationLoader<T>>],
     executor: &(dyn ErasedExecutor + Send + Sync),
-) -> Result<Vec<(CanonicalKey, Loaded<T, Nested>)>> {
+) -> Result<Vec<(usize, Loaded<T, Nested>)>> {
     if nested.is_empty() || fetched.is_empty() {
         // No nested relations (or no rows): typed storage is
         // assembled from zero slots, which `IncludeSet` checks
@@ -376,7 +410,7 @@ async fn attach_nested<T: Model, Nested: IncludeSet>(
         }
         return Ok(loaded);
     }
-    let (target_keys, targets): (Vec<CanonicalKey>, Vec<T>) = fetched.into_iter().unzip();
+    let (target_keys, targets): (Vec<usize>, Vec<T>) = fetched.into_iter().unzip();
     let mut per_loader = Vec::with_capacity(nested.len());
     for loader in nested {
         per_loader.push(loader.load(&targets, executor).await?);

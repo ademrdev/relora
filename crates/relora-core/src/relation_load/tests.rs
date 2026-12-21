@@ -275,6 +275,79 @@ fn chunking_splits_in_lists() {
 }
 
 #[test]
+fn chunking_preserves_key_order_across_many_chunks() {
+    // Seven parents, chunk size 2: four queries binding
+    // [1, 2], [3, 4], [5, 6], [7] in first-seen order, with
+    // grouping intact. (The chunking consumes the key vector
+    // by iterator; this pins the order that preserves.)
+    let stub = Stub::default();
+    for chunk in [[1_i64, 2], [3, 4], [5, 6]] {
+        stub.queue_posts(
+            &chunk
+                .iter()
+                .map(|&author_id| Post {
+                    id: author_id * 10,
+                    author_id,
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
+    stub.queue_posts(&[Post {
+        id: 70,
+        author_id: 7,
+    }]);
+    let parents: Vec<User> = (1..=7).map(|id| User { id }).collect();
+    let erased: &(dyn ErasedExecutor + Send + Sync) = &stub;
+    let slots = block_on(load_relation_slots_chunked::<User, Post, ()>(
+        POSTS_META,
+        POSTS_META,
+        &[],
+        &parents,
+        erased,
+        2,
+    ))
+    .unwrap();
+    let bound: Vec<Vec<Value>> = stub
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, params)| params.clone())
+        .collect();
+    assert_eq!(
+        bound,
+        vec![
+            vec![Value::I64(1), Value::I64(2)],
+            vec![Value::I64(3), Value::I64(4)],
+            vec![Value::I64(5), Value::I64(6)],
+            vec![Value::I64(7)],
+        ]
+    );
+    let ids: Vec<Vec<i64>> = slots
+        .iter()
+        .map(|slot| {
+            slot.downcast_ref::<Vec<Loaded<Post>>>()
+                .unwrap()
+                .iter()
+                .map(|post| post.id)
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            vec![10],
+            vec![20],
+            vec![30],
+            vec![40],
+            vec![50],
+            vec![60],
+            vec![70]
+        ]
+    );
+}
+
+#[test]
 fn nested_loads_once_across_parent_chunks() {
     let stub = Stub::default();
     // Posts fetch in two chunks (chunk size 2, three parents);
@@ -382,4 +455,65 @@ fn unmatched_fetched_row_is_error_not_dropped() {
     .unwrap_err();
     assert!(matches!(err, Error::InvalidQuery { .. }), "{err:?}");
     assert!(err.to_string().contains("matches no parent"), "{err}");
+}
+
+#[test]
+fn index_grouping_shares_duplicate_parents_and_keeps_order() {
+    // Parents [2, 1, 2, 3]: distinct binds in first-seen
+    // order [2, 1, 3]; fetched rows interleaved across groups
+    // keep fetch order within each group; the two parents
+    // with key 2 share one slot allocation; parent 3 (no
+    // posts) loads empty.
+    let stub = Stub::default();
+    stub.queue_posts(&[
+        Post {
+            id: 20,
+            author_id: 2,
+        },
+        Post {
+            id: 10,
+            author_id: 1,
+        },
+        Post {
+            id: 21,
+            author_id: 2,
+        },
+    ]);
+    let parents = [
+        User { id: 2 },
+        User { id: 1 },
+        User { id: 2 },
+        User { id: 3 },
+    ];
+    let erased: &(dyn ErasedExecutor + Send + Sync) = &stub;
+    let slots = block_on(load_relation_slots_chunked::<User, Post, ()>(
+        POSTS_META,
+        POSTS_META,
+        &[],
+        &parents,
+        erased,
+        60_000,
+    ))
+    .unwrap();
+    assert_eq!(stub.calls.lock().unwrap().len(), 1);
+    assert_eq!(
+        stub.calls.lock().unwrap()[0].1,
+        vec![Value::I64(2), Value::I64(1), Value::I64(3)]
+    );
+    let ids: Vec<Vec<i64>> = slots
+        .iter()
+        .map(|slot| {
+            slot.downcast_ref::<Vec<Loaded<Post>>>()
+                .unwrap()
+                .iter()
+                .map(|post| post.id)
+                .collect()
+        })
+        .collect();
+    assert_eq!(ids, vec![vec![20, 21], vec![10], vec![20, 21], vec![]]);
+    assert!(
+        Arc::ptr_eq(&slots[0], &slots[2]),
+        "duplicate parents share one Arc slot"
+    );
+    assert!(!Arc::ptr_eq(&slots[0], &slots[1]));
 }

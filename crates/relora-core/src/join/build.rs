@@ -350,11 +350,7 @@ fn decode_pair<M: Model, N: Model>(
     };
     let right_values = values.split_off(left_len);
     let coerce = |table: &crate::meta::TableMeta, values: Vec<Value>| {
-        values
-            .into_iter()
-            .zip(table.columns.iter())
-            .map(|(value, column)| dialect.coerce_decoded(column, value))
-            .collect::<Result<Vec<_>>>()
+        crate::model::coerce_model_values(dialect, table, values)
     };
     let left = M::from_values(coerce(&M::TABLE, values)?)?;
     let right = if present {

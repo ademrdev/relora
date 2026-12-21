@@ -355,3 +355,59 @@ fn sqlite_keys_follow_sqlite_comparison() {
         sqlite_key(&Value::Text("{\"a\":1}".to_owned()), Ty::Json, Ty::Text)
     );
 }
+
+#[test]
+fn same_type_scalar_fast_path_matches_general_path() {
+    // The fast path must produce exactly the key the general
+    // path produces, so a same-type parent still groups with
+    // a fetched row whose value shape drifted (schema drift,
+    // cross-width columns) and vice versa, on both dialects.
+    let uuid = Uuid::from_u128(7);
+    let date = Date::new(2026, 12, 21).unwrap();
+    for (value, ty) in [
+        (Value::I16(-3), ColumnType::I16),
+        (Value::I32(16_777_217), ColumnType::I32),
+        (Value::I64(9_007_199_254_740_993), ColumnType::I64),
+        (Value::F32(1.5), ColumnType::F32),
+        (Value::F64(-0.0), ColumnType::F64),
+        (Value::F64(f64::NAN), ColumnType::F64),
+        (Value::Uuid(uuid), ColumnType::Uuid),
+        (Value::Date(date), ColumnType::Date),
+    ] {
+        assert_eq!(
+            key_for(&value, ty, ty),
+            key_for(&value, ColumnType::Unknown, ColumnType::Unknown),
+            "{value:?}"
+        );
+        assert_eq!(
+            sqlite_key(&value, ty, ty),
+            sqlite_key(&value, ColumnType::Unknown, ColumnType::Unknown),
+            "sqlite {value:?}"
+        );
+    }
+    // Shape drift against a same-type pair still takes the
+    // general path and groups numerically.
+    assert_eq!(
+        key_for(&Value::I64(5), ColumnType::I64, ColumnType::I64),
+        key_for(&Value::I32(5), ColumnType::I64, ColumnType::I64)
+    );
+    assert_eq!(
+        key_for(&Value::F64(5.0), ColumnType::F64, ColumnType::F64),
+        key_for(&Value::I64(5), ColumnType::F64, ColumnType::F64)
+    );
+    // Distinct same-type values stay distinct (including the
+    // i64 beyond f64 precision, which an exact integer pair
+    // must not round).
+    assert_ne!(
+        key_for(
+            &Value::I64(9_007_199_254_740_993),
+            ColumnType::I64,
+            ColumnType::I64
+        ),
+        key_for(
+            &Value::I64(9_007_199_254_740_992),
+            ColumnType::I64,
+            ColumnType::I64
+        )
+    );
+}

@@ -141,12 +141,7 @@ pub(crate) async fn insert_many_impl<M: Model>(
                 for row in batch {
                     let raw: Vec<Value> =
                         row.columns().iter().map(|(_, value)| value.clone()).collect();
-                    crate::model::check_value_count(&M::TABLE, &raw)?;
-                    let values = raw
-                        .into_iter()
-                        .zip(M::TABLE.columns.iter())
-                        .map(|(value, column)| dialect.coerce_decoded(column, value))
-                        .collect::<Result<Vec<_>>>()?;
+                    let values = crate::model::coerce_model_values(dialect, &M::TABLE, raw)?;
                     inserted.push(M::from_values(values)?);
                 }
             }

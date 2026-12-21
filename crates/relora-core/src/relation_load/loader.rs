@@ -11,29 +11,32 @@ use super::load_relation_slots;
 use super::validate::validate_relation;
 use crate::dialect::Dialect;
 use crate::error::{Error, Result};
-use crate::executor::{Executor, RawRow};
+use crate::executor::Executor;
 use crate::loaded::RelationSlot;
 use crate::model::Model;
 use crate::relation::RelationMeta;
 use crate::value::Value;
 
-/// An [`Executor`] erased to its raw-row fetch, so loaders for
-/// different target models can live in one `IncludeQuery`
-/// without the executor type appearing in its signature.
-/// Rows decode through `Model::from_values` after dialect
-/// coercion (identity on Postgres, storage-class mapping on
-/// SQLite), matching `fetch_models` semantics. Not public API.
+/// The boxed future [`ErasedExecutor::fetch_values_erased`]
+/// returns.
+type ValuesFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<Vec<Value>>>> + Send + 'a>>;
+
+/// An [`Executor`] erased to its index-decode value fetch, so
+/// loaders for different target models can live in one
+/// `IncludeQuery` without the executor type appearing in its
+/// signature. Rows decode through `Model::from_values` after
+/// dialect coercion (identity on Postgres, storage-class
+/// mapping on SQLite), matching `fetch_models` semantics.
+/// Not public API.
 #[doc(hidden)]
 pub trait ErasedExecutor: Send + Sync {
     /// The executor's SQL dialect, so relation loading renders
     /// and decodes for the right backend.
     fn dialect_erased(&self) -> Dialect;
-    /// Runs `sql` with bound `params`, returning raw rows.
-    fn fetch_rows_erased<'a>(
-        &'a self,
-        sql: String,
-        params: Vec<Value>,
-    ) -> Pin<Box<dyn Future<Output = Result<Vec<RawRow>>> + Send + 'a>>;
+    /// Runs `sql` with bound `params`, returning each row's
+    /// values in column order (no column names; the loader
+    /// knows the target model's column order).
+    fn fetch_values_erased(&self, sql: String, params: Vec<Value>) -> ValuesFuture<'_>;
 }
 
 impl<E: Executor> ErasedExecutor for E {
@@ -41,13 +44,9 @@ impl<E: Executor> ErasedExecutor for E {
         self.dialect()
     }
 
-    fn fetch_rows_erased<'a>(
-        &'a self,
-        sql: String,
-        params: Vec<Value>,
-    ) -> Pin<Box<dyn Future<Output = Result<Vec<RawRow>>> + Send + 'a>> {
+    fn fetch_values_erased(&self, sql: String, params: Vec<Value>) -> ValuesFuture<'_> {
         Box::pin(async move {
-            self.fetch_rows(crate::sql::Sql::from_generated(&sql), params)
+            self.fetch_values(crate::sql::Sql::from_generated(&sql), params)
                 .await
         })
     }

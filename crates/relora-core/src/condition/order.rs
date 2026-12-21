@@ -2,7 +2,7 @@
 
 use crate::dialect::Dialect;
 use crate::error::Result;
-use crate::sql::quote_ident;
+use crate::sql::{quote_ident, write_quoted_ident};
 
 /// Sort direction for an [`Order`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,12 +53,23 @@ impl Order {
     ///
     /// Returns [`crate::Error::InvalidQuery`] for an invalid identifier.
     pub fn to_sql_for(&self, dialect: Dialect) -> Result<String> {
-        Ok(format!(
-            "{} {}{}",
-            quote_ident(self.column)?,
-            self.direction.as_sql(),
-            null_ordering(dialect, self.direction)
-        ))
+        let mut out = String::with_capacity(self.column.len() + 16);
+        self.write_sql_into(dialect, &mut out)?;
+        Ok(out)
+    }
+
+    /// [`Order::to_sql_for`] appended to `out` without an
+    /// intermediate allocation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::InvalidQuery`] for an invalid identifier.
+    pub(crate) fn write_sql_into(&self, dialect: Dialect, out: &mut String) -> Result<()> {
+        write_quoted_ident(out, self.column)?;
+        out.push(' ');
+        out.push_str(self.direction.as_sql());
+        out.push_str(null_ordering(dialect, self.direction));
+        Ok(())
     }
 
     /// Renders `"qualifier"."column" ASC|DESC` for join

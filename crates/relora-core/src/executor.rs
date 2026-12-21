@@ -208,6 +208,37 @@ pub trait Executor: Send + Sync {
         params: Vec<Value>,
     ) -> impl Future<Output = Result<Vec<RawRow>>> + Send + 'a;
 
+    /// Runs `sql` and returns each row's values in result
+    /// order, without column names: the index-decode fast path
+    /// model-shaped fetches (relation loading) use, where the
+    /// caller already knows the column order from model
+    /// metadata and cloned column-name strings per row would
+    /// be pure overhead. Values and errors must match
+    /// [`Executor::fetch_rows`] exactly — including decode
+    /// errors for unsupported column types, NULL included —
+    /// only the names are dropped. Not public API; custom
+    /// executors need not implement it.
+    ///
+    /// The default implementation derives the values from
+    /// [`Executor::fetch_rows`]; first-party backends override
+    /// it to decode by column index without materializing
+    /// names at all.
+    #[doc(hidden)]
+    fn fetch_values<'a>(
+        &'a self,
+        sql: Sql<'a>,
+        params: Vec<Value>,
+    ) -> impl Future<Output = Result<Vec<Vec<Value>>>> + Send + 'a {
+        async move {
+            Ok(self
+                .fetch_rows(sql, params)
+                .await?
+                .into_iter()
+                .map(RawRow::into_values)
+                .collect())
+        }
+    }
+
     /// Runs `sql` with bound `params`, streaming decoded models
     /// one row at a time instead of collecting them.
     ///

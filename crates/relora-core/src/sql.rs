@@ -32,6 +32,20 @@ pub const MAX_IDENTIFIER_BYTES: usize = 63;
 /// Returns [`Error::InvalidQuery`] for empty, over-long, or
 /// non-identifier names.
 pub fn quote_ident(name: &str) -> Result<String> {
+    let mut out = String::with_capacity(name.len() + 2);
+    write_quoted_ident(&mut out, name)?;
+    Ok(out)
+}
+
+/// Appends the validated, double-quoted identifier to `out`
+/// without an intermediate allocation; see [`quote_ident`]
+/// for the validation rule.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidQuery`] for empty, over-long, or
+/// non-identifier names.
+pub(crate) fn write_quoted_ident(out: &mut String, name: &str) -> Result<()> {
     let mut chars = name.chars();
     let valid = name.len() <= MAX_IDENTIFIER_BYTES
         && match chars.next() {
@@ -42,7 +56,10 @@ pub fn quote_ident(name: &str) -> Result<String> {
             None => false,
         };
     if valid {
-        Ok(format!("\"{name}\""))
+        out.push('"');
+        out.push_str(name);
+        out.push('"');
+        Ok(())
     } else {
         Err(Error::invalid_query(format!(
             "invalid SQL identifier ({} bytes): expected [A-Za-z_][A-Za-z0-9_]* up to {MAX_IDENTIFIER_BYTES} bytes",
@@ -67,14 +84,32 @@ fn check_columns_belong(table: &TableMeta, values: &[(&'static str, Value)]) -> 
 /// Comma-separated quoted column list for `SELECT` / `RETURNING`,
 /// in metadata order.
 pub(crate) fn column_list(table: &TableMeta) -> Result<String> {
-    let mut out = String::new();
+    let mut out = String::with_capacity(column_list_len(table));
+    write_column_list(&mut out, table)?;
+    Ok(out)
+}
+
+/// Upper bound on [`column_list`]'s rendered length (quoted
+/// names plus `", "` separators), for sizing statement
+/// strings up front.
+fn column_list_len(table: &TableMeta) -> usize {
+    table
+        .columns
+        .iter()
+        .map(|column| column.name.len() + 4)
+        .sum()
+}
+
+/// [`column_list`] appended to `out` without an intermediate
+/// allocation.
+fn write_column_list(out: &mut String, table: &TableMeta) -> Result<()> {
     for (i, column) in table.columns.iter().enumerate() {
         if i > 0 {
             out.push_str(", ");
         }
-        out.push_str(&quote_ident(column.name)?);
+        write_quoted_ident(out, column.name)?;
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Builds a `SELECT <columns> FROM <table>` with optional filters,
@@ -111,15 +146,17 @@ pub fn select_sql_for(
     offset: Option<u64>,
 ) -> Result<(String, Vec<Value>)> {
     let mut params: Vec<Value> = Vec::new();
-    let mut sql = format!(
-        "SELECT {} FROM {}",
-        column_list(table)?,
-        quote_ident(table.name)?
-    );
-    let filters = Condition::write_all_for(dialect, conditions, &mut params)?;
-    if !filters.is_empty() {
+    // Headroom for WHERE/ORDER BY/LIMIT so the common
+    // filtered select renders without regrowing; condition
+    // rendering reserves more precisely for large `IN` lists.
+    let mut sql = String::with_capacity(column_list_len(table) + table.name.len() + 96);
+    sql.push_str("SELECT ");
+    write_column_list(&mut sql, table)?;
+    sql.push_str(" FROM ");
+    write_quoted_ident(&mut sql, table.name)?;
+    if !conditions.is_empty() {
         sql.push_str(" WHERE ");
-        sql.push_str(&filters);
+        Condition::write_all_into(dialect, conditions, &mut sql, &mut params)?;
     }
     if !order.is_empty() {
         sql.push_str(" ORDER BY ");
@@ -127,7 +164,7 @@ pub fn select_sql_for(
             if i > 0 {
                 sql.push_str(", ");
             }
-            sql.push_str(&term.to_sql_for(dialect)?);
+            term.write_sql_into(dialect, &mut sql)?;
         }
     }
     write_limit_offset(&mut sql, &mut params, dialect, limit, offset)?;

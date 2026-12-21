@@ -42,6 +42,32 @@ pub(crate) fn decode_row(row: &PgRow) -> Result<RawRow> {
     Ok(RawRow::new(columns))
 }
 
+/// Decodes one row into just its values, in column order: the
+/// index-decode fast path for model-shaped fetches, where the
+/// caller knows the column order from metadata and cloning
+/// every column name into a [`RawRow`] would be pure
+/// overhead. Column names are only borrowed (for error
+/// messages), never allocated. Type validation, NULL
+/// handling, and sanitized errors are exactly
+/// [`decode_row`]'s — both funnel through `decode_column`.
+///
+/// # Errors
+///
+/// Returns [`Error::Decode`] for unsupported column types or
+/// driver decode failures.
+pub(crate) fn decode_values(row: &PgRow) -> Result<Vec<Value>> {
+    let mut values = Vec::with_capacity(row.columns().len());
+    for (index, column) in row.columns().iter().enumerate() {
+        values.push(decode_column(
+            row,
+            index,
+            column.name(),
+            column.type_info().name(),
+        )?);
+    }
+    Ok(values)
+}
+
 /// Rejects unsupported column types (with the required-type
 /// guidance) before any value — including NULL — is decoded.
 fn check_supported_type(name: &str, type_name: &str) -> Result<()> {

@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Eager-loading (`include`) and model-fetch performance:
+  relation loads and model fetches decode rows by column
+  index without materializing column-name strings per row,
+  Postgres skips the identity decode-coercion pass, and
+  relation grouping is index-based over one canonical-key
+  map (small FxHash-style hasher with a per-load randomized
+  seed, since stored key values can be attacker-influenced;
+  see the `key_map::hash` module docs for the bounded
+  trade-off). `IN`-list rendering drops its intermediate
+  bound-reference vector and reserves its output buffers up
+  front (values are still cloned once into the parameter
+  list, as before; relation keys are now moved into the
+  `IN` condition rather than cloned there first), and the
+  Postgres prepared-statement cache-key signature
+  run-length encodes repeated parameter types instead of
+  spelling out every one. No supported-API or semantics
+  changes: the plumbing this adds is hidden — a defaulted
+  `#[doc(hidden)]` `Executor::fetch_values` hook (custom
+  `Executor` implementations keep working unchanged and
+  need not implement it), a `#[doc(hidden)]` coercion
+  helper, and the hidden erased-executor trait now fetching
+  values instead of raw rows. Code that named that hidden
+  plumbing directly will need updating; it was never
+  supported API.
 - Repository/community polish: README overhaul with comparison and
   quickstarts, CONTRIBUTING/SECURITY/SUPPORT/Code of Conduct, issue
   and PR templates, Dependabot, CodeQL, runnable SQLite example.

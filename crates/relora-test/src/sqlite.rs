@@ -698,6 +698,14 @@ impl Executor for SqliteTestDb {
         self.db.fetch_rows(sql, params).await
     }
 
+    async fn fetch_values<'a>(
+        &'a self,
+        sql: Sql<'a>,
+        params: Vec<Value>,
+    ) -> relora_core::Result<Vec<Vec<Value>>> {
+        self.db.fetch_values(sql, params).await
+    }
+
     async fn fetch_rows_atomic<'a, V>(
         &'a self,
         statements: Vec<(OwnedSql, Vec<Value>)>,

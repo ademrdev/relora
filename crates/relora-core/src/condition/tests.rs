@@ -200,3 +200,36 @@ fn sqlite_ilike_lowers_both_sides() {
         .unwrap();
     assert_eq!(out, "\"email\" ILIKE $1 ESCAPE '\\'");
 }
+
+#[test]
+fn in_list_interleaved_nulls_keep_bound_order() {
+    // NULLs anywhere in the list render as one OR IS NULL;
+    // bound values keep their relative order and placeholder
+    // numbering continues from pre-seeded params.
+    let mut params = vec![Value::I64(99)];
+    let mut out = String::new();
+    Condition::In {
+        column: "id",
+        values: vec![
+            Value::Null,
+            Value::I64(1),
+            Value::Null,
+            Value::I64(2),
+            Value::Null,
+        ],
+    }
+    .write_sql(&mut out, &mut params)
+    .unwrap();
+    assert_eq!(out, "(\"id\" IN ($2, $3) OR \"id\" IS NULL)");
+    assert_eq!(params, vec![Value::I64(99), Value::I64(1), Value::I64(2)]);
+    // SQLite placeholders stay positional.
+    let mut params = Vec::new();
+    let mut out = String::new();
+    Condition::In {
+        column: "id",
+        values: vec![Value::I64(1), Value::I64(2)],
+    }
+    .write_sql_for(Dialect::Sqlite, &mut out, &mut params)
+    .unwrap();
+    assert_eq!(out, "\"id\" IN (?, ?)");
+}

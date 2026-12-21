@@ -24,8 +24,6 @@
 //! renderers default to Postgres (the historical rendering) and
 //! gain `to_sql_for` variants for other dialects.
 
-use std::fmt::Write as _;
-
 use crate::error::{Error, Result};
 use crate::meta::{ColumnMeta, ColumnType};
 use crate::value::Value;
@@ -71,7 +69,26 @@ impl Dialect {
     pub fn write_placeholder(self, out: &mut String, index: usize) {
         match self {
             Self::Postgres => {
-                let _ = write!(out, "${index}");
+                // Hand-rolled digits: placeholders render once
+                // per bound parameter (a 100-key `IN` list
+                // renders 100), so this avoids `fmt` machinery
+                // on a hot rendering path.
+                out.push('$');
+                let mut digits = [0_u8; 20];
+                let mut pos = digits.len();
+                let mut rest = index;
+                loop {
+                    pos -= 1;
+                    digits[pos] = b'0' + u8::try_from(rest % 10).unwrap_or(0);
+                    rest /= 10;
+                    if rest == 0 {
+                        break;
+                    }
+                }
+                // Digits are ASCII by construction.
+                if let Ok(text) = std::str::from_utf8(&digits[pos..]) {
+                    out.push_str(text);
+                }
             }
             Self::Sqlite => out.push('?'),
         }
@@ -286,6 +303,8 @@ mod tests {
     #[test]
     fn placeholders_differ_by_dialect() {
         assert_eq!(Dialect::Postgres.placeholder(3), "$3");
+        assert_eq!(Dialect::Postgres.placeholder(1), "$1");
+        assert_eq!(Dialect::Postgres.placeholder(60_000), "$60000");
         assert_eq!(Dialect::Sqlite.placeholder(3), "?");
         assert_eq!(Dialect::default(), Dialect::Postgres);
         assert!(Dialect::Postgres.supports_row_locking());

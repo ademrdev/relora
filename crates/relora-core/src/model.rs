@@ -10,6 +10,7 @@
 use std::marker::PhantomData;
 
 use crate::condition::{Condition, Direction, Op, Order};
+use crate::dialect::Dialect;
 use crate::error::{Error, Result};
 use crate::meta::{ColumnMeta, TableMeta};
 use crate::relation::RelationMeta;
@@ -116,6 +117,35 @@ pub fn check_value_count(table: &TableMeta, values: &[Value]) -> Result<()> {
             ),
         ))
     }
+}
+
+/// Coerces one decoded row's values into the shapes `table`'s
+/// columns expect (see [`Dialect::coerce_decoded`]), in place:
+/// on Postgres coercion is the identity, so the row passes
+/// through untouched with no second allocation; on SQLite
+/// each value is rewritten in its existing slot. The count is
+/// checked first, exactly as callers did before coercing, so
+/// error precedence is unchanged. Not public API.
+///
+/// # Errors
+///
+/// Returns [`Error::Decode`] on a count mismatch or a value
+/// that cannot be its column's type.
+#[doc(hidden)]
+pub fn coerce_model_values(
+    dialect: Dialect,
+    table: &TableMeta,
+    mut values: Vec<Value>,
+) -> Result<Vec<Value>> {
+    check_value_count(table, &values)?;
+    if dialect == Dialect::Postgres {
+        return Ok(values);
+    }
+    for (value, column) in values.iter_mut().zip(table.columns.iter()) {
+        let raw = std::mem::replace(value, Value::Null);
+        *value = dialect.coerce_decoded(column, raw)?;
+    }
+    Ok(values)
 }
 
 /// A typed reference to one model column, e.g. `User::AGE`.
@@ -373,5 +403,53 @@ mod tests {
         let a = AGE;
         let b = a;
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn coerce_model_values_postgres_is_identity_sqlite_maps_in_place() {
+        use crate::meta::{ColumnFlags, ColumnType, TableMeta};
+
+        const TABLE: TableMeta = TableMeta {
+            name: "things",
+            columns: &[
+                ColumnMeta::with_type("id", "id", ColumnFlags::NONE, ColumnType::I64),
+                ColumnMeta::with_type("active", "active", ColumnFlags::NONE, ColumnType::Bool),
+                ColumnMeta::with_type("label", "label", ColumnFlags::NONE, ColumnType::Text),
+            ],
+        };
+        // Postgres: identity, even for shapes that do not match
+        // the declared types (native decode already typed them;
+        // `from_values` is the shape check there).
+        let raw = vec![Value::I64(1), Value::I64(1), Value::Null];
+        assert_eq!(
+            coerce_model_values(Dialect::Postgres, &TABLE, raw.clone()).unwrap(),
+            raw
+        );
+        // SQLite: storage classes map to declared types, NULL
+        // passes through.
+        assert_eq!(
+            coerce_model_values(
+                Dialect::Sqlite,
+                &TABLE,
+                vec![Value::I64(1), Value::I64(1), Value::Null],
+            )
+            .unwrap(),
+            vec![Value::I64(1), Value::Bool(true), Value::Null]
+        );
+        // SQLite coercion failure is a decode error naming the
+        // column, never the value.
+        let err = coerce_model_values(
+            Dialect::Sqlite,
+            &TABLE,
+            vec![Value::I64(1), Value::I64(2), Value::Null],
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("active"), "{err}");
+        // Count mismatch errors before any coercion, on both
+        // dialects.
+        for dialect in [Dialect::Postgres, Dialect::Sqlite] {
+            let err = coerce_model_values(dialect, &TABLE, vec![Value::I64(1)]).unwrap_err();
+            assert!(err.to_string().contains("expected 3"), "{err}");
+        }
     }
 }

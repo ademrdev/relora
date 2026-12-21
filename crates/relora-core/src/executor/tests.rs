@@ -89,7 +89,15 @@ impl Executor for Stub {
         _sql: Sql<'a>,
         _params: Vec<Value>,
     ) -> impl Future<Output = Result<Vec<RawRow>>> + Send + 'a {
-        std::future::ready(Ok(Vec::new()))
+        std::future::ready(if self.fail {
+            Err(Error::invalid_query("stub failure"))
+        } else {
+            Ok(self
+                .ids
+                .iter()
+                .map(|id| RawRow::new(vec![("id".to_owned(), Value::I64(*id))]))
+                .collect())
+        })
     }
 }
 
@@ -201,4 +209,25 @@ fn raw_row_lookup() {
     assert_eq!(row.get("missing"), None);
     assert_eq!(row.len(), 2);
     assert!(!row.is_empty());
+}
+
+#[test]
+fn default_fetch_values_strips_names_and_propagates_errors() {
+    // Custom executors that only implement `fetch_rows` keep
+    // working through the default index-decode path: same
+    // values, names dropped, errors untouched.
+    let stub = Stub {
+        ids: vec![7, 8],
+        fail: false,
+    };
+    assert_eq!(
+        block_on(stub.fetch_values(Sql::from_generated("sql"), vec![])).unwrap(),
+        vec![vec![Value::I64(7)], vec![Value::I64(8)]]
+    );
+    let failing = Stub {
+        ids: vec![],
+        fail: true,
+    };
+    let err = block_on(failing.fetch_values(Sql::from_generated("sql"), vec![])).unwrap_err();
+    assert!(matches!(err, Error::InvalidQuery { .. }));
 }

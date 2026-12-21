@@ -142,75 +142,6 @@ impl NumericContext {
     }
 }
 
-/// An exact numeric key: NaN, an infinity, or a finite rational
-/// `mantissa × 2^exponent` with an odd mantissa (zero is
-/// mantissa 0, exponent 0, signless).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum NumericKey {
-    /// NaN (equal to NaN, as in Postgres).
-    Nan,
-    /// Infinity; `true` for positive.
-    Infinite(bool),
-    /// Finite exact value.
-    Finite {
-        /// Odd mantissa (or zero).
-        mantissa: i128,
-        /// Binary exponent.
-        exponent: i32,
-    },
-}
-
-impl NumericKey {
-    fn from_i128(value: i128) -> Self {
-        Self::finite(value, 0)
-    }
-
-    fn from_u64(value: u64) -> Self {
-        Self::finite(i128::from(value), 0)
-    }
-
-    fn from_f64(value: f64) -> Self {
-        if value.is_nan() {
-            return Self::Nan;
-        }
-        if value.is_infinite() {
-            return Self::Infinite(value.is_sign_positive());
-        }
-        if value == 0.0 {
-            return Self::finite(0, 0);
-        }
-        // Decompose IEEE 754 binary64: value = mantissa ×
-        // 2^(unbiased_exponent - 52), with the implicit leading
-        // bit for normals and none for subnormals.
-        let bits = value.to_bits();
-        let sign: i128 = if bits >> 63 == 1 { -1 } else { 1 };
-        let exponent_field = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0);
-        let fraction = i128::from(bits & ((1_u64 << 52) - 1));
-        let (mantissa, exponent) = if exponent_field == 0 {
-            (fraction, -1074)
-        } else {
-            (fraction | (1_i128 << 52), exponent_field - 1075)
-        };
-        Self::finite(sign * mantissa, exponent)
-    }
-
-    /// Normalizes a finite rational to odd-mantissa form.
-    fn finite(mantissa: i128, exponent: i32) -> Self {
-        if mantissa == 0 {
-            return Self::Finite {
-                mantissa: 0,
-                exponent: 0,
-            };
-        }
-        let trailing = mantissa.unsigned_abs().trailing_zeros();
-        let trailing_i32 = i32::try_from(trailing).unwrap_or(0);
-        Self::Finite {
-            mantissa: mantissa >> trailing,
-            exponent: exponent + trailing_i32,
-        }
-    }
-}
-
 /// A canonicalized JSON value: object keys sorted, numbers
 /// exact-numeric, recursively.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -313,6 +244,41 @@ impl CanonicalKey {
         parent_ty: ColumnType,
         target_ty: ColumnType,
     ) -> Self {
+        // Same-type scalar fast path (the overwhelmingly
+        // common relation key: `i64` against `i64`): when the
+        // value's shape matches the declared pair exactly, the
+        // canonical form below is what the general path
+        // produces — integer pairs compare exactly on both
+        // dialects, float pairs compare in `float8` (an `f32`
+        // widens exactly), and `UUID`/`DATE` have no
+        // cross-storage spelling for a typed value — so it can
+        // be built directly. Anything else (a value whose
+        // shape differs from the declared pair, text/bool/
+        // temporal/json/array keys, cross-type pairs) takes
+        // the general path with its full semantics.
+        if parent_ty == target_ty {
+            let fast = match (parent_ty, value) {
+                (ColumnType::I16, Value::I16(v)) => {
+                    Some(Self::Numeric(NumericKey::from_i128(i128::from(*v))))
+                }
+                (ColumnType::I32, Value::I32(v)) => {
+                    Some(Self::Numeric(NumericKey::from_i128(i128::from(*v))))
+                }
+                (ColumnType::I64, Value::I64(v)) => {
+                    Some(Self::Numeric(NumericKey::from_i128(i128::from(*v))))
+                }
+                (ColumnType::F32, Value::F32(v)) => {
+                    Some(Self::Numeric(NumericKey::from_f64(f64::from(*v))))
+                }
+                (ColumnType::F64, Value::F64(v)) => Some(Self::Numeric(NumericKey::from_f64(*v))),
+                (ColumnType::Uuid, Value::Uuid(v)) => Some(Self::Uuid(*v)),
+                (ColumnType::Date, Value::Date(v)) => Some(Self::Date(*v)),
+                _ => None,
+            };
+            if let Some(key) = fast {
+                return key;
+            }
+        }
         // SQLite compares integers and reals exactly; only
         // Postgres rounds integers through float8 when a float
         // is involved in the pair.
@@ -513,6 +479,13 @@ fn numeric_key_f32(value: f32, _context: NumericContext) -> NumericKey {
 fn numeric_key_f64(value: f64, _context: NumericContext) -> NumericKey {
     NumericKey::from_f64(value)
 }
+
+mod hash;
+mod numeric;
+
+use numeric::NumericKey;
+
+pub(crate) use hash::{FxHashMap, fx_hash_map_with_capacity};
 
 #[cfg(test)]
 mod tests;

@@ -10,7 +10,9 @@ use std::sync::Arc;
 use relora_core::{Error, Executor, Model, ModelStream, OwnedSql, RawRow, Result, Sql, Value};
 
 use super::{Transaction, guarded};
-use crate::execute::{execute_on, fetch_models_on, fetch_rows_on, fetch_scalar_i64_on};
+use crate::execute::{
+    execute_on, fetch_models_on, fetch_rows_on, fetch_scalar_i64_on, fetch_values_on,
+};
 use crate::stream::{StreamItem, produce_on, spawn_stream};
 
 impl Executor for Transaction {
@@ -70,6 +72,26 @@ impl Executor for Transaction {
                 .as_mut()
                 .ok_or_else(|| Error::invalid_query("transaction already finished"))?;
             self.track(fetch_rows_on(tx, sql.as_str(), params).await)
+        })
+        .await
+    }
+
+    /// Index-decode fast path (no column-name clones), with
+    /// the same aborted-state tracking as `fetch_rows`; see
+    /// `Executor::fetch_values`.
+    #[tracing::instrument(skip_all, fields(params = params.len()))]
+    async fn fetch_values<'a>(
+        &'a self,
+        sql: Sql<'a>,
+        params: Vec<Value>,
+    ) -> Result<Vec<Vec<Value>>> {
+        let state = Arc::clone(&self.aborted);
+        guarded(state, "fetch rows", async {
+            let mut guard = self.inner.lock().await;
+            let tx = guard
+                .as_mut()
+                .ok_or_else(|| Error::invalid_query("transaction already finished"))?;
+            self.track(fetch_values_on(tx, sql.as_str(), params).await)
         })
         .await
     }

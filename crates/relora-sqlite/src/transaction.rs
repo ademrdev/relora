@@ -13,7 +13,7 @@ use tokio::sync::Mutex;
 use crate::error_map::map_error;
 use crate::execute::{
     execute_on, fetch_models_on, fetch_rows_atomic_on, fetch_rows_on, fetch_scalar_i64_on,
-    retry_locked,
+    fetch_values_on, retry_locked,
 };
 use crate::stream::{StreamItem, produce_on, spawn_stream};
 
@@ -395,6 +395,19 @@ impl Executor for Transaction {
         let mut guard = self.lock_conn().await?;
         let tx = finished(&mut guard)?;
         fetch_rows_on(tx, self.busy_timeout, sql.as_str(), params).await
+    }
+
+    /// Index-decode fast path (no column-name clones); see
+    /// `Executor::fetch_values`.
+    #[tracing::instrument(skip_all, fields(params = params.len()))]
+    async fn fetch_values<'a>(
+        &'a self,
+        sql: Sql<'a>,
+        params: Vec<Value>,
+    ) -> Result<Vec<Vec<Value>>> {
+        let mut guard = self.lock_conn().await?;
+        let tx = finished(&mut guard)?;
+        fetch_values_on(tx, self.busy_timeout, sql.as_str(), params).await
     }
 
     /// Atomic batch under a savepoint inside this

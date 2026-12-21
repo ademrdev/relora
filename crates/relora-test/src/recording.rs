@@ -194,6 +194,15 @@ impl<E: Executor> Executor for RecordingExecutor<E> {
         self.inner.fetch_rows(sql, params).await
     }
 
+    async fn fetch_values<'a>(
+        &'a self,
+        sql: Sql<'a>,
+        params: Vec<Value>,
+    ) -> Result<Vec<Vec<Value>>> {
+        self.record(sql.as_str());
+        self.inner.fetch_values(sql, params).await
+    }
+
     async fn fetch_rows_atomic<'a, V>(
         &'a self,
         statements: Vec<(OwnedSql, Vec<Value>)>,

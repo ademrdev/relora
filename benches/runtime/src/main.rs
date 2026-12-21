@@ -362,10 +362,10 @@ async fn main() {
         "verifications": verifications,
     });
 
-    if let Some(parent) = std::path::Path::new(&args.out).parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).expect("create output dir");
-        }
+    if let Some(parent) = std::path::Path::new(&args.out).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).expect("create output dir");
     }
     std::fs::write(
         &args.out,

@@ -10,7 +10,7 @@
 //! (see the crate docs for the mapping table); arrays are an
 //! [`Error::Encode`], never silently serialized. Model decoding
 //! is guided by the model's column metadata through
-//! [`Dialect::coerce_decoded`], because storage classes alone
+//! `Dialect::coerce_decoded`, because storage classes alone
 //! cannot distinguish bool/timestamp/uuid/json from plain
 //! integer/text. Raw rows decode by storage class only.
 
@@ -18,12 +18,16 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use relora_core::{Dialect, Error, Model, RawRow, Result, Value};
+use relora_core::{Error, Model, RawRow, Result, Value};
+use sqlx::Sqlite;
 use sqlx::query::Query;
-use sqlx::sqlite::{SqliteArguments, SqliteConnection, SqliteRow};
-use sqlx::{Column as _, Row as _, Sqlite, TypeInfo as _, ValueRef as _};
+use sqlx::sqlite::{SqliteArguments, SqliteConnection};
 
 use crate::error_map::map_error;
+
+mod decode;
+
+pub(crate) use decode::{decode_model, decode_row, decode_values};
 
 type SqliteQuery<'q> = Query<'q, Sqlite, SqliteArguments>;
 
@@ -133,63 +137,6 @@ fn date_text(value: jiff::civil::Date) -> Result<String> {
     Ok(value.to_string())
 }
 
-/// Decodes one raw row by storage class: `INTEGER` → `I64`,
-/// `REAL` → `F64`, `TEXT` → `Text`, `BLOB` → `Bytes`, `NULL` →
-/// `Null`. Model decoding coerces from there via metadata.
-pub(crate) fn decode_row(row: &SqliteRow) -> Result<RawRow> {
-    let mut columns = Vec::with_capacity(row.len());
-    for (index, column) in row.columns().iter().enumerate() {
-        let name = column.name().to_owned();
-        let raw = row
-            .try_get_raw(index)
-            .map_err(|err| map_error("decode row", err))?;
-        let value = if raw.is_null() {
-            Value::Null
-        } else {
-            match raw.type_info().name() {
-                "INTEGER" | "BOOLEAN" => Value::I64(
-                    row.try_get::<i64, _>(index)
-                        .map_err(|err| map_error("decode row", err))?,
-                ),
-                "REAL" => Value::F64(
-                    row.try_get::<f64, _>(index)
-                        .map_err(|err| map_error("decode row", err))?,
-                ),
-                "TEXT" | "DATE" | "TIME" | "DATETIME" => Value::Text(
-                    row.try_get::<String, _>(index)
-                        .map_err(|err| map_error("decode row", err))?,
-                ),
-                "BLOB" => Value::Bytes(
-                    row.try_get::<Vec<u8>, _>(index)
-                        .map_err(|err| map_error("decode row", err))?,
-                ),
-                other => {
-                    return Err(Error::decode(
-                        name,
-                        format!("unsupported sqlite storage class {other}"),
-                    ));
-                }
-            }
-        };
-        columns.push((name, value));
-    }
-    Ok(RawRow::new(columns))
-}
-
-/// Decodes one row into model `M`, coercing each value through
-/// the model's column metadata (bool/timestamp/uuid/json text
-/// and integer storage map back to their Relora types).
-pub(crate) fn decode_model<M: Model>(row: &SqliteRow) -> Result<M> {
-    let raw = decode_row(row)?.into_values();
-    relora_core::model::check_value_count(&M::TABLE, &raw)?;
-    let values = raw
-        .into_iter()
-        .zip(M::TABLE.columns.iter())
-        .map(|(value, column)| Dialect::Sqlite.coerce_decoded(column, value))
-        .collect::<Result<Vec<_>>>()?;
-    M::from_values(values)
-}
-
 /// Runs one statement attempt, retrying SQLite lock
 /// contention until `busy_timeout` has elapsed, then
 /// surfaces [`Error::LockTimeout`].
@@ -262,6 +209,35 @@ pub(crate) async fn fetch_rows_on(
     .await?;
     tracing::debug!(params = param_count, rows = rows.len(), "fetched rows");
     rows.iter().map(decode_row).collect()
+}
+
+/// Fetches rows as bare value lists on one connection: the
+/// index-decode fast path behind `Executor::fetch_values`,
+/// skipping the per-row column-name clones [`fetch_rows_on`]
+/// materializes for raw rows. Values (storage-class decoded,
+/// uncoerced) and errors match `fetch_rows_on` exactly;
+/// model coercion stays with the caller, as in relation
+/// loading.
+pub(crate) async fn fetch_values_on(
+    conn: &mut SqliteConnection,
+    busy_timeout: Duration,
+    sql: &str,
+    params: Vec<Value>,
+) -> Result<Vec<Vec<Value>>> {
+    let param_count = params.len();
+    let rows = retry_locked(conn, busy_timeout, |conn| {
+        let params = params.clone();
+        let sql = sql.to_owned();
+        Box::pin(async move {
+            bound_query(&sql, params)?
+                .fetch_all(conn)
+                .await
+                .map_err(|err| map_error("fetch rows", err))
+        })
+    })
+    .await?;
+    tracing::debug!(params = param_count, rows = rows.len(), "fetched rows");
+    rows.iter().map(decode_values).collect()
 }
 
 /// Fetches and decodes models on one connection.
