@@ -1,0 +1,11 @@
+fetch relora-10
+fetch relora-50
+incremental round 1 relora-10: 3.67s
+incremental round 1 relora-50: 11.16s
+incremental round 2 relora-50: 14.80s
+incremental round 2 relora-10: 3.70s
+incremental round 3 relora-10: 1.86s
+incremental round 3 relora-50: 6.29s
+relora-10: {'clean_s': [], 'incremental_s': [3.671, 3.698, 1.858], 'clean_median_s': None, 'incremental_median_s': 3.671, 'binary_bytes': 584920, 'binary_stripped_bytes': 434456, 'run_stdout': 'relora-10: 1520', 'run_exit': 0}
+relora-50: {'clean_s': [], 'incremental_s': [11.164, 14.798, 6.295], 'clean_median_s': None, 'incremental_median_s': 11.164, 'binary_bytes': 706824, 'binary_stripped_bytes': 533752, 'run_stdout': 'relora-50: 7600', 'run_exit': 0}
+wrote /home/hatch/workspace/relora/benches/compile-time/results/raw-relora-anchor.json

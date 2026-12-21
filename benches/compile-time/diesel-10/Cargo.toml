@@ -1,0 +1,15 @@
+[package]
+name = "diesel-bench-10"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+diesel = { version = "=2.4.1", default-features = false, features = ["sqlite", "chrono", "returning_clauses_for_sqlite_3_35"] }
+chrono = "=0.4.46"
+# Diesel links the system libsqlite3 by default; this machine has no
+# libsqlite3.so dev symlink, and bundled matches the other two ORMs
+# (sqlx sqlite-bundled). Version range mirrors diesel 2.4.1's own.
+libsqlite3-sys = { version = ">=0.17.2, <0.41.0", features = ["bundled"] }

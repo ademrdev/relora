@@ -1,0 +1,21 @@
+fetch seaorm-classic-10
+fetch seaorm-classic-50
+clean round 1 seaorm-classic-10: 412.13s
+clean round 1 seaorm-classic-50: 428.33s
+resuming from /home/hatch/workspace/relora/benches/compile-time/results/raw-seaorm-classic.json
+fetch seaorm-classic-10
+fetch seaorm-classic-50
+# runner interrupted by runtime restart before any incremental checkpoint; resuming from raw-seaorm-classic.json checkpoint
+resuming from /home/hatch/workspace/relora/benches/compile-time/results/raw-seaorm-classic.json
+fetch seaorm-classic-10
+fetch seaorm-classic-50
+incremental round 1 seaorm-classic-10: 16.84s
+rebuilding seaorm-classic-50 untimed before incremental
+incremental round 1 seaorm-classic-50: 27.29s
+incremental round 2 seaorm-classic-50: 33.74s
+incremental round 2 seaorm-classic-10: 16.18s
+incremental round 3 seaorm-classic-10: 12.24s
+incremental round 3 seaorm-classic-50: 19.69s
+seaorm-classic-10: {'clean_s': [412.128], 'incremental_s': [16.841, 16.179, 12.243], 'clean_median_s': 412.128, 'incremental_median_s': 16.179, 'binary_bytes': 2395792, 'binary_stripped_bytes': 1769104, 'run_stdout': 'seaorm-classic-10: 2710', 'run_exit': 0}
+seaorm-classic-50: {'clean_s': [428.333], 'incremental_s': [27.29, 33.744, 19.687], 'clean_median_s': 428.333, 'incremental_median_s': 27.29, 'binary_bytes': 2699936, 'binary_stripped_bytes': 2026768, 'run_stdout': 'seaorm-classic-50: 13550', 'run_exit': 0}
+wrote /home/hatch/workspace/relora/benches/compile-time/results/raw-seaorm-classic.json

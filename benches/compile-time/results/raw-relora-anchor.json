@@ -1,0 +1,61 @@
+{
+  "metadata": {
+    "date": "2026-12-21T10:48:04+00:00",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "platform": "Linux-7.0.0-58-generic-x86_64-with-glibc2.39",
+    "machine": "x86_64",
+    "cpu_count": 4,
+    "apps": [
+      "relora-10",
+      "relora-50"
+    ],
+    "clean_rounds": 0,
+    "incremental_rounds": 3,
+    "clean_order_by_round": [],
+    "incremental_order_by_round": [
+      [
+        "relora-10",
+        "relora-50"
+      ],
+      [
+        "relora-50",
+        "relora-10"
+      ],
+      [
+        "relora-10",
+        "relora-50"
+      ]
+    ],
+    "build_command": "cargo build --release --locked --offline"
+  },
+  "apps": {
+    "relora-10": {
+      "clean_s": [],
+      "incremental_s": [
+        3.671,
+        3.698,
+        1.858
+      ],
+      "clean_median_s": null,
+      "incremental_median_s": 3.671,
+      "binary_bytes": 584920,
+      "binary_stripped_bytes": 434456,
+      "run_stdout": "relora-10: 1520",
+      "run_exit": 0
+    },
+    "relora-50": {
+      "clean_s": [],
+      "incremental_s": [
+        11.164,
+        14.798,
+        6.295
+      ],
+      "clean_median_s": null,
+      "incremental_median_s": 11.164,
+      "binary_bytes": 706824,
+      "binary_stripped_bytes": 533752,
+      "run_stdout": "relora-50: 7600",
+      "run_exit": 0
+    }
+  }
+}

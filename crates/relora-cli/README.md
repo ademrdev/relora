@@ -536,6 +536,22 @@ partial unique indexes for soft-delete uniqueness, and DDL
 implicitly commits so migrations cannot be transactional.
 See the roadmap.
 
+## Benchmarks
+
+Measured against SeaORM 2.0.4 and Diesel 2.4.1 on a shared VM
+(absolute times are not portable; see the report for caveats).
+Compile time is synchronous Diesel; runtime is diesel-async
+(via tokio-postgres), so runtime numbers say nothing about
+synchronous Diesel's latency. Relora had the fastest incremental
+rebuilds (touch one model file: SeaORM in its classic entity
+format without rustls approximately 2.4–4.4x slower,
+Diesel 2.4–2.7x slower;
+SeaORM's dense `#[sea_orm::model]` format rebuilds slower still)
+and comparable single-row/bulk CRUD latency on Postgres, but the
+slowest eager loading (~2x diesel-async) and filtered list, and
+slower clean builds than Diesel. Full methodology, tables, and
+raw data: [BENCHMARKS.md](https://github.com/ademrdev/relora/blob/main/BENCHMARKS.md).
+
 ## Deferred
 
 Honest list of what is **not** implemented yet:

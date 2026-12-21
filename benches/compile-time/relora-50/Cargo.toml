@@ -1,0 +1,13 @@
+[package]
+name = "relora-bench-50"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Detached from the Relora workspace: benchmark apps are not workspace
+# members and never enter any published crate.
+[workspace]
+
+[dependencies]
+# Local workspace build of Relora 0.1.0 (path dep, not crates.io).
+relora = { path = "../../../crates/relora", default-features = false, features = ["sqlite"] }

@@ -1,0 +1,23 @@
+[package]
+name = "relora-runtime-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Detached from the Relora workspace: benchmark code is not a workspace
+# member and never enters any published crate.
+[workspace]
+
+[profile.release]
+# Stock release profile (opt-level 3, no LTO, 16 codegen units) for
+# every library in the same binary; see README.md.
+
+[dependencies]
+# Local workspace build of Relora 0.1.0 (path dep, not crates.io).
+relora = { path = "../../crates/relora" }
+sea-orm = { version = "=2.0.4", default-features = false, features = ["macros", "runtime-tokio-rustls", "sqlx-postgres"] }
+diesel = { version = "=2.4.1", default-features = false, features = ["postgres_backend"] }
+diesel-async = { version = "=0.10.1", default-features = false, features = ["postgres", "bb8"] }
+sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "macros"] }
+tokio = { version = "1", features = ["macros", "rt"] }
+serde_json = "1"

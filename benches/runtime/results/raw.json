@@ -1,0 +1,2945 @@
+{
+  "benchmark": "relora-runtime-crud",
+  "config": {
+    "execution": "strictly sequential, one operation at a time",
+    "pool_max_connections": 5,
+    "pool_min_connections": 1,
+    "seed_posts": 1000,
+    "seed_users": 10000,
+    "tokio_runtime": "current_thread"
+  },
+  "machine": {
+    "arch": "x86_64",
+    "available_parallelism": 4,
+    "cpu_model": "Intel(R) Xeon(R) Platinum 8321HC CPU @ 1.40GHz",
+    "mem_total_kb": 8190780,
+    "os": "linux"
+  },
+  "postgres_settings": {
+    "autovacuum": "on",
+    "fsync": "on",
+    "max_connections": "100",
+    "shared_buffers": "128MB",
+    "synchronous_commit": "on",
+    "work_mem": "4MB"
+  },
+  "postgres_version": "16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)",
+  "quick_smoke_run": false,
+  "results": [
+    {
+      "iterations_per_round": 500,
+      "lib": "relora",
+      "median_us": 294.78249999999997,
+      "op": "insert_single",
+      "ops_per_sec": 3392.3316343405736,
+      "pooled_p95_us": 537.301,
+      "round_median_max_us": 330.40250000000003,
+      "round_median_min_us": 284.337,
+      "rounds": [
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 20515.763,
+          "mean_us": 465.6698939999994,
+          "median_us": 294.78249999999997,
+          "min_us": 228.912,
+          "p95_us": 1287.116,
+          "round": 0
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 980.865,
+          "mean_us": 319.45717200000007,
+          "median_us": 284.337,
+          "min_us": 243.477,
+          "p95_us": 479.974,
+          "round": 1
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 1251.134,
+          "mean_us": 332.70441600000026,
+          "median_us": 308.7885,
+          "min_us": 237.50099999999998,
+          "p95_us": 477.144,
+          "round": 2
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 4144.631,
+          "mean_us": 360.3417720000003,
+          "median_us": 294.257,
+          "min_us": 238.693,
+          "p95_us": 529.2289999999999,
+          "round": 3
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 837.881,
+          "mean_us": 337.95061599999997,
+          "median_us": 330.40250000000003,
+          "min_us": 229.06,
+          "p95_us": 448.16700000000003,
+          "round": 4
+        }
+      ],
+      "spread_pct": 15.626945290171584,
+      "warmup_iterations": 50
+    },
+    {
+      "iterations_per_round": 500,
+      "lib": "sea-orm",
+      "median_us": 308.744,
+      "op": "insert_single",
+      "ops_per_sec": 3238.9293395175287,
+      "pooled_p95_us": 503.77099999999996,
+      "round_median_max_us": 322.8725,
+      "round_median_min_us": 263.46950000000004,
+      "rounds": [
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 8722.555999999999,
+          "mean_us": 311.43964799999986,
+          "median_us": 263.46950000000004,
+          "min_us": 194.551,
+          "p95_us": 483.558,
+          "round": 0
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 8174.357999999999,
+          "mean_us": 380.58758800000027,
+          "median_us": 308.744,
+          "min_us": 231.377,
+          "p95_us": 619.536,
+          "round": 1
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 897.6719999999999,
+          "mean_us": 286.8691220000002,
+          "median_us": 271.7215,
+          "min_us": 236.274,
+          "p95_us": 360.2,
+          "round": 2
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 1999.7359999999999,
+          "mean_us": 357.5336020000001,
+          "median_us": 322.8725,
+          "min_us": 236.35799999999998,
+          "p95_us": 526.388,
+          "round": 3
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 1037.25,
+          "mean_us": 335.7359720000003,
+          "median_us": 310.5,
+          "min_us": 237.941,
+          "p95_us": 498.701,
+          "round": 4
+        }
+      ],
+      "spread_pct": 19.240211955535962,
+      "warmup_iterations": 50
+    },
+    {
+      "iterations_per_round": 500,
+      "lib": "diesel-async",
+      "median_us": 566.7185000000001,
+      "op": "insert_single",
+      "ops_per_sec": 1764.5444784315316,
+      "pooled_p95_us": 923.033,
+      "round_median_max_us": 633.7909999999999,
+      "round_median_min_us": 534.0540000000001,
+      "rounds": [
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 3669.1139999999996,
+          "mean_us": 657.9115099999996,
+          "median_us": 566.7185000000001,
+          "min_us": 462.292,
+          "p95_us": 1213.6009999999999,
+          "round": 0
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 16482.177,
+          "mean_us": 728.1350920000003,
+          "median_us": 633.7909999999999,
+          "min_us": 468.45300000000003,
+          "p95_us": 937.2990000000001,
+          "round": 1
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 1520.858,
+          "mean_us": 585.2143239999991,
+          "median_us": 544.4010000000001,
+          "min_us": 462.47200000000004,
+          "p95_us": 871.44,
+          "round": 2
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 2266.8430000000003,
+          "mean_us": 602.2013300000004,
+          "median_us": 534.0540000000001,
+          "min_us": 470.424,
+          "p95_us": 910.402,
+          "round": 3
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 3219.274,
+          "mean_us": 660.0189079999999,
+          "median_us": 595.1285,
+          "min_us": 459.006,
+          "p95_us": 927.874,
+          "round": 4
+        }
+      ],
+      "spread_pct": 17.59903726453254,
+      "warmup_iterations": 50
+    },
+    {
+      "iterations_per_round": 500,
+      "lib": "sqlx",
+      "median_us": 272.1785,
+      "op": "insert_single",
+      "ops_per_sec": 3674.059486697149,
+      "pooled_p95_us": 474.67499999999995,
+      "round_median_max_us": 312.669,
+      "round_median_min_us": 249.4835,
+      "rounds": [
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 3327.283,
+          "mean_us": 300.4816400000003,
+          "median_us": 249.4835,
+          "min_us": 193.002,
+          "p95_us": 565.876,
+          "round": 0
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 9980.469000000001,
+          "mean_us": 307.2989720000001,
+          "median_us": 267.9,
+          "min_us": 221.03699999999998,
+          "p95_us": 406.502,
+          "round": 1
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 2877.0699999999997,
+          "mean_us": 314.8177980000001,
+          "median_us": 272.1785,
+          "min_us": 212.52399999999997,
+          "p95_us": 465.005,
+          "round": 2
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 978.422,
+          "mean_us": 323.71003800000017,
+          "median_us": 312.669,
+          "min_us": 215.46200000000002,
+          "p95_us": 499.19199999999995,
+          "round": 3
+        },
+        {
+          "checksum": 5170000,
+          "iterations": 500,
+          "max_us": 811.6450000000001,
+          "mean_us": 312.7769219999996,
+          "median_us": 286.1585,
+          "min_us": 212.327,
+          "p95_us": 478.045,
+          "round": 4
+        }
+      ],
+      "spread_pct": 23.21472856967027,
+      "warmup_iterations": 50
+    },
+    {
+      "iterations_per_round": 1000,
+      "lib": "relora",
+      "median_us": 193.5245,
+      "op": "find_by_pk",
+      "ops_per_sec": 5167.304398151139,
+      "pooled_p95_us": 326.29,
+      "round_median_max_us": 239.924,
+      "round_median_min_us": 186.0245,
+      "rounds": [
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 568.832,
+          "mean_us": 203.076341,
+          "median_us": 186.0245,
+          "min_us": 146.276,
+          "p95_us": 316.42900000000003,
+          "round": 0
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 2037.8829999999998,
+          "mean_us": 203.34867600000013,
+          "median_us": 186.889,
+          "min_us": 145.0,
+          "p95_us": 288.40700000000004,
+          "round": 1
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 10075.603000000001,
+          "mean_us": 214.1859039999998,
+          "median_us": 193.5245,
+          "min_us": 150.06199999999998,
+          "p95_us": 273.93600000000004,
+          "round": 2
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 11003.597,
+          "mean_us": 276.7782950000004,
+          "median_us": 239.924,
+          "min_us": 151.665,
+          "p95_us": 338.479,
+          "round": 3
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 5799.195,
+          "mean_us": 257.82379600000013,
+          "median_us": 233.511,
+          "min_us": 150.53300000000002,
+          "p95_us": 342.51099999999997,
+          "round": 4
+        }
+      ],
+      "spread_pct": 27.85151234081474,
+      "warmup_iterations": 100
+    },
+    {
+      "iterations_per_round": 1000,
+      "lib": "sea-orm",
+      "median_us": 215.1495,
+      "op": "find_by_pk",
+      "ops_per_sec": 4647.930857380566,
+      "pooled_p95_us": 346.295,
+      "round_median_max_us": 260.20799999999997,
+      "round_median_min_us": 198.51749999999998,
+      "rounds": [
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 1410.445,
+          "mean_us": 268.68048500000003,
+          "median_us": 260.20799999999997,
+          "min_us": 152.753,
+          "p95_us": 374.07,
+          "round": 0
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 4487.855,
+          "mean_us": 229.60245700000002,
+          "median_us": 202.96249999999998,
+          "min_us": 152.948,
+          "p95_us": 311.831,
+          "round": 1
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 824.6030000000001,
+          "mean_us": 244.96612799999994,
+          "median_us": 225.019,
+          "min_us": 153.99,
+          "p95_us": 353.988,
+          "round": 2
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 931.508,
+          "mean_us": 232.76358699999986,
+          "median_us": 215.1495,
+          "min_us": 152.92,
+          "p95_us": 331.587,
+          "round": 3
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 2322.9,
+          "mean_us": 218.111621,
+          "median_us": 198.51749999999998,
+          "min_us": 161.26500000000001,
+          "p95_us": 327.04499999999996,
+          "round": 4
+        }
+      ],
+      "spread_pct": 28.673317855723575,
+      "warmup_iterations": 100
+    },
+    {
+      "iterations_per_round": 1000,
+      "lib": "diesel-async",
+      "median_us": 213.655,
+      "op": "find_by_pk",
+      "ops_per_sec": 4680.442769886031,
+      "pooled_p95_us": 346.81,
+      "round_median_max_us": 241.891,
+      "round_median_min_us": 200.45100000000002,
+      "rounds": [
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 2754.174,
+          "mean_us": 236.2877079999996,
+          "median_us": 211.8215,
+          "min_us": 179.939,
+          "p95_us": 328.888,
+          "round": 0
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 1726.953,
+          "mean_us": 225.48128399999982,
+          "median_us": 213.655,
+          "min_us": 179.624,
+          "p95_us": 308.169,
+          "round": 1
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 1763.52,
+          "mean_us": 213.30985800000013,
+          "median_us": 200.45100000000002,
+          "min_us": 179.817,
+          "p95_us": 316.452,
+          "round": 2
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 912.376,
+          "mean_us": 263.1180210000001,
+          "median_us": 241.891,
+          "min_us": 178.18900000000002,
+          "p95_us": 359.168,
+          "round": 3
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 648.857,
+          "mean_us": 243.746852,
+          "median_us": 222.054,
+          "min_us": 180.033,
+          "p95_us": 353.47200000000004,
+          "round": 4
+        }
+      ],
+      "spread_pct": 19.3957548384077,
+      "warmup_iterations": 100
+    },
+    {
+      "iterations_per_round": 1000,
+      "lib": "sqlx",
+      "median_us": 169.978,
+      "op": "find_by_pk",
+      "ops_per_sec": 5883.1142853781075,
+      "pooled_p95_us": 276.156,
+      "round_median_max_us": 199.56650000000002,
+      "round_median_min_us": 165.5195,
+      "rounds": [
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 4045.8330000000005,
+          "mean_us": 211.79889200000008,
+          "median_us": 169.978,
+          "min_us": 130.878,
+          "p95_us": 294.844,
+          "round": 0
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 1942.853,
+          "mean_us": 186.42808999999997,
+          "median_us": 173.491,
+          "min_us": 131.518,
+          "p95_us": 256.53299999999996,
+          "round": 1
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 746.0350000000001,
+          "mean_us": 176.73782199999985,
+          "median_us": 165.5195,
+          "min_us": 127.78200000000001,
+          "p95_us": 266.25800000000004,
+          "round": 2
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 761.105,
+          "mean_us": 204.37680199999977,
+          "median_us": 199.56650000000002,
+          "min_us": 131.095,
+          "p95_us": 293.478,
+          "round": 3
+        },
+        {
+          "checksum": 5070892,
+          "iterations": 1000,
+          "max_us": 683.904,
+          "mean_us": 177.0599759999999,
+          "median_us": 169.17950000000002,
+          "min_us": 128.441,
+          "p95_us": 243.622,
+          "round": 4
+        }
+      ],
+      "spread_pct": 20.03023920742686,
+      "warmup_iterations": 100
+    },
+    {
+      "iterations_per_round": 300,
+      "lib": "relora",
+      "median_us": 775.0165,
+      "op": "filtered_list_limit_100",
+      "ops_per_sec": 1290.2951098460485,
+      "pooled_p95_us": 1083.577,
+      "round_median_max_us": 810.729,
+      "round_median_min_us": 758.8525,
+      "rounds": [
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 1603.133,
+          "mean_us": 796.8479199999996,
+          "median_us": 758.8525,
+          "min_us": 684.4699999999999,
+          "p95_us": 1021.5249999999999,
+          "round": 0
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 14633.762,
+          "mean_us": 1018.9176466666669,
+          "median_us": 810.729,
+          "min_us": 684.8969999999999,
+          "p95_us": 1808.078,
+          "round": 1
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 1131.406,
+          "mean_us": 779.7038933333329,
+          "median_us": 763.9929999999999,
+          "min_us": 678.5749999999999,
+          "p95_us": 924.542,
+          "round": 2
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 3328.301,
+          "mean_us": 842.1500899999998,
+          "median_us": 775.0165,
+          "min_us": 686.89,
+          "p95_us": 1107.8229999999999,
+          "round": 3
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 1615.665,
+          "mean_us": 830.3501633333333,
+          "median_us": 801.3910000000001,
+          "min_us": 690.545,
+          "p95_us": 964.206,
+          "round": 4
+        }
+      ],
+      "spread_pct": 6.693599426592864,
+      "warmup_iterations": 30
+    },
+    {
+      "iterations_per_round": 300,
+      "lib": "sea-orm",
+      "median_us": 692.3340000000001,
+      "op": "filtered_list_limit_100",
+      "ops_per_sec": 1444.389557641254,
+      "pooled_p95_us": 1008.297,
+      "round_median_max_us": 787.143,
+      "round_median_min_us": 675.7760000000001,
+      "rounds": [
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 16152.824,
+          "mean_us": 970.6497099999998,
+          "median_us": 678.9200000000001,
+          "min_us": 591.47,
+          "p95_us": 2312.823,
+          "round": 0
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 22985.147,
+          "mean_us": 1004.4153600000008,
+          "median_us": 787.143,
+          "min_us": 594.7800000000001,
+          "p95_us": 1056.1480000000001,
+          "round": 1
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 1477.6480000000001,
+          "mean_us": 734.4180133333335,
+          "median_us": 716.9965,
+          "min_us": 595.345,
+          "p95_us": 852.377,
+          "round": 2
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 1414.132,
+          "mean_us": 691.4053066666665,
+          "median_us": 675.7760000000001,
+          "min_us": 592.154,
+          "p95_us": 820.0360000000001,
+          "round": 3
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 1193.4650000000001,
+          "mean_us": 721.1191999999999,
+          "median_us": 692.3340000000001,
+          "min_us": 593.264,
+          "p95_us": 865.75,
+          "round": 4
+        }
+      ],
+      "spread_pct": 16.085733186583347,
+      "warmup_iterations": 30
+    },
+    {
+      "iterations_per_round": 300,
+      "lib": "diesel-async",
+      "median_us": 566.885,
+      "op": "filtered_list_limit_100",
+      "ops_per_sec": 1764.0262134295315,
+      "pooled_p95_us": 867.1,
+      "round_median_max_us": 603.2045,
+      "round_median_min_us": 556.8195000000001,
+      "rounds": [
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 1271.596,
+          "mean_us": 585.0192700000005,
+          "median_us": 556.8195000000001,
+          "min_us": 493.019,
+          "p95_us": 776.48,
+          "round": 0
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 2357.782,
+          "mean_us": 649.4331833333329,
+          "median_us": 603.2045,
+          "min_us": 497.42600000000004,
+          "p95_us": 909.947,
+          "round": 1
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 11275.541,
+          "mean_us": 736.5138566666665,
+          "median_us": 559.697,
+          "min_us": 495.09200000000004,
+          "p95_us": 990.058,
+          "round": 2
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 1150.987,
+          "mean_us": 612.58077,
+          "median_us": 566.885,
+          "min_us": 492.114,
+          "p95_us": 836.494,
+          "round": 3
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 2815.455,
+          "mean_us": 651.151613333333,
+          "median_us": 584.0655,
+          "min_us": 518.026,
+          "p95_us": 895.18,
+          "round": 4
+        }
+      ],
+      "spread_pct": 8.18243559099288,
+      "warmup_iterations": 30
+    },
+    {
+      "iterations_per_round": 300,
+      "lib": "sqlx",
+      "median_us": 665.5055,
+      "op": "filtered_list_limit_100",
+      "ops_per_sec": 1502.6171834793251,
+      "pooled_p95_us": 918.0409999999999,
+      "round_median_max_us": 727.189,
+      "round_median_min_us": 630.3655,
+      "rounds": [
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 2692.027,
+          "mean_us": 705.0764833333336,
+          "median_us": 665.5055,
+          "min_us": 555.414,
+          "p95_us": 926.754,
+          "round": 0
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 1082.591,
+          "mean_us": 690.5256066666664,
+          "median_us": 663.336,
+          "min_us": 565.896,
+          "p95_us": 851.114,
+          "round": 1
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 2297.1620000000003,
+          "mean_us": 767.8277599999999,
+          "median_us": 727.189,
+          "min_us": 572.649,
+          "p95_us": 995.319,
+          "round": 2
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 16651.793,
+          "mean_us": 809.6868133333332,
+          "median_us": 705.2165,
+          "min_us": 556.9490000000001,
+          "p95_us": 1001.9359999999999,
+          "round": 3
+        },
+        {
+          "checksum": 3016200,
+          "iterations": 300,
+          "max_us": 1093.26,
+          "mean_us": 652.3375966666662,
+          "median_us": 630.3655,
+          "min_us": 555.7389999999999,
+          "p95_us": 791.392,
+          "round": 4
+        }
+      ],
+      "spread_pct": 14.548865486461038,
+      "warmup_iterations": 30
+    },
+    {
+      "iterations_per_round": 500,
+      "lib": "relora",
+      "median_us": 334.577,
+      "op": "update_by_pk",
+      "ops_per_sec": 2988.8486058515678,
+      "pooled_p95_us": 490.932,
+      "round_median_max_us": 362.405,
+      "round_median_min_us": 309.7115,
+      "rounds": [
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 761.9680000000001,
+          "mean_us": 348.6779340000003,
+          "median_us": 335.8185,
+          "min_us": 262.776,
+          "p95_us": 478.458,
+          "round": 0
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 881.553,
+          "mean_us": 358.43524599999944,
+          "median_us": 334.577,
+          "min_us": 268.65500000000003,
+          "p95_us": 511.742,
+          "round": 1
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 810.292,
+          "mean_us": 380.1413099999999,
+          "median_us": 362.405,
+          "min_us": 265.277,
+          "p95_us": 537.8470000000001,
+          "round": 2
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 636.244,
+          "mean_us": 322.82119200000045,
+          "median_us": 311.648,
+          "min_us": 267.996,
+          "p95_us": 410.615,
+          "round": 3
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 2874.666,
+          "mean_us": 335.35614999999956,
+          "median_us": 309.7115,
+          "min_us": 262.518,
+          "p95_us": 429.451,
+          "round": 4
+        }
+      ],
+      "spread_pct": 15.749289401243951,
+      "warmup_iterations": 50
+    },
+    {
+      "iterations_per_round": 500,
+      "lib": "sea-orm",
+      "median_us": 339.55100000000004,
+      "op": "update_by_pk",
+      "ops_per_sec": 2945.0656896902083,
+      "pooled_p95_us": 550.446,
+      "round_median_max_us": 407.52549999999997,
+      "round_median_min_us": 315.59400000000005,
+      "rounds": [
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 2960.841,
+          "mean_us": 374.15242600000016,
+          "median_us": 337.913,
+          "min_us": 269.414,
+          "p95_us": 529.192,
+          "round": 0
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 3547.534,
+          "mean_us": 440.84785600000004,
+          "median_us": 407.52549999999997,
+          "min_us": 265.283,
+          "p95_us": 595.383,
+          "round": 1
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 867.279,
+          "mean_us": 365.728656,
+          "median_us": 339.55100000000004,
+          "min_us": 253.563,
+          "p95_us": 535.77,
+          "round": 2
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 1464.326,
+          "mean_us": 341.7262139999999,
+          "median_us": 315.59400000000005,
+          "min_us": 270.64,
+          "p95_us": 461.797,
+          "round": 3
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 944.3109999999999,
+          "mean_us": 402.35854999999987,
+          "median_us": 375.2415,
+          "min_us": 276.596,
+          "p95_us": 547.0400000000001,
+          "round": 4
+        }
+      ],
+      "spread_pct": 27.07443064517551,
+      "warmup_iterations": 50
+    },
+    {
+      "iterations_per_round": 500,
+      "lib": "diesel-async",
+      "median_us": 628.058,
+      "op": "update_by_pk",
+      "ops_per_sec": 1592.209636689605,
+      "pooled_p95_us": 944.5010000000001,
+      "round_median_max_us": 642.0225,
+      "round_median_min_us": 615.8985,
+      "rounds": [
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 1375.5040000000001,
+          "mean_us": 664.3474380000005,
+          "median_us": 628.2795,
+          "min_us": 539.1569999999999,
+          "p95_us": 926.346,
+          "round": 0
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 1800.074,
+          "mean_us": 667.8292179999995,
+          "median_us": 615.8985,
+          "min_us": 531.8919999999999,
+          "p95_us": 976.174,
+          "round": 1
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 3911.354,
+          "mean_us": 698.6886740000003,
+          "median_us": 642.0225,
+          "min_us": 539.592,
+          "p95_us": 962.279,
+          "round": 2
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 2904.562,
+          "mean_us": 672.3031320000005,
+          "median_us": 628.058,
+          "min_us": 547.289,
+          "p95_us": 895.9060000000001,
+          "round": 3
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 1485.405,
+          "mean_us": 675.5081520000006,
+          "median_us": 627.1835000000001,
+          "min_us": 541.506,
+          "p95_us": 944.5010000000001,
+          "round": 4
+        }
+      ],
+      "spread_pct": 4.159488454887928,
+      "warmup_iterations": 50
+    },
+    {
+      "iterations_per_round": 500,
+      "lib": "sqlx",
+      "median_us": 304.409,
+      "op": "update_by_pk",
+      "ops_per_sec": 3285.0539898623233,
+      "pooled_p95_us": 499.49399999999997,
+      "round_median_max_us": 354.26700000000005,
+      "round_median_min_us": 291.54150000000004,
+      "rounds": [
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 2576.2850000000003,
+          "mean_us": 330.35423599999984,
+          "median_us": 291.54150000000004,
+          "min_us": 241.911,
+          "p95_us": 498.48600000000005,
+          "round": 0
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 5825.763,
+          "mean_us": 357.22774599999985,
+          "median_us": 327.051,
+          "min_us": 239.259,
+          "p95_us": 502.07,
+          "round": 1
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 958.544,
+          "mean_us": 373.3072760000001,
+          "median_us": 354.26700000000005,
+          "min_us": 248.19799999999998,
+          "p95_us": 513.821,
+          "round": 2
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 1008.1899999999999,
+          "mean_us": 336.2014839999997,
+          "median_us": 300.5955,
+          "min_us": 238.57,
+          "p95_us": 472.465,
+          "round": 3
+        },
+        {
+          "checksum": 2530500,
+          "iterations": 500,
+          "max_us": 3085.475,
+          "mean_us": 339.31210200000044,
+          "median_us": 304.409,
+          "min_us": 247.23699999999997,
+          "p95_us": 483.639,
+          "round": 4
+        }
+      ],
+      "spread_pct": 20.60566540411092,
+      "warmup_iterations": 50
+    },
+    {
+      "iterations_per_round": 30,
+      "lib": "relora",
+      "median_us": 20042.211,
+      "op": "bulk_insert_1000",
+      "ops_per_sec": 49.89469475199119,
+      "pooled_p95_us": 28208.628,
+      "round_median_max_us": 21824.055,
+      "round_median_min_us": 19887.430500000002,
+      "rounds": [
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 23635.603000000003,
+          "mean_us": 20337.064066666666,
+          "median_us": 19903.894,
+          "min_us": 19064.190000000002,
+          "p95_us": 23634.458000000002,
+          "round": 0
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 30919.369,
+          "mean_us": 21176.013233333328,
+          "median_us": 20567.095999999998,
+          "min_us": 19723.144,
+          "p95_us": 28208.628,
+          "round": 1
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 24626.115999999998,
+          "mean_us": 20457.5402,
+          "median_us": 20042.211,
+          "min_us": 19224.216999999997,
+          "p95_us": 24550.777,
+          "round": 2
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 134178.49800000002,
+          "mean_us": 26722.283000000003,
+          "median_us": 19887.430500000002,
+          "min_us": 19481.171,
+          "p95_us": 47537.821,
+          "round": 3
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 30835.244000000002,
+          "mean_us": 22403.492666666665,
+          "median_us": 21824.055,
+          "min_us": 19901.182,
+          "p95_us": 27226.647999999997,
+          "round": 4
+        }
+      ],
+      "spread_pct": 9.662728827672746,
+      "warmup_iterations": 3
+    },
+    {
+      "iterations_per_round": 30,
+      "lib": "sea-orm",
+      "median_us": 19331.489999999998,
+      "op": "bulk_insert_1000",
+      "ops_per_sec": 51.72907003029772,
+      "pooled_p95_us": 29807.064000000002,
+      "round_median_max_us": 19593.625500000002,
+      "round_median_min_us": 18862.895,
+      "rounds": [
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 82027.878,
+          "mean_us": 24091.189833333334,
+          "median_us": 19593.625500000002,
+          "min_us": 18225.231,
+          "p95_us": 47957.144,
+          "round": 0
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 29724.961,
+          "mean_us": 19534.944799999994,
+          "median_us": 18862.895,
+          "min_us": 17942.043,
+          "p95_us": 23869.53,
+          "round": 1
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 35557.784,
+          "mean_us": 20737.584133333337,
+          "median_us": 19331.489999999998,
+          "min_us": 17937.154,
+          "p95_us": 28734.002,
+          "round": 2
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 27671.965,
+          "mean_us": 19860.858266666663,
+          "median_us": 18883.038500000002,
+          "min_us": 17728.287,
+          "p95_us": 25223.163,
+          "round": 3
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 31904.897,
+          "mean_us": 21143.902766666663,
+          "median_us": 19353.136,
+          "min_us": 17855.266000000003,
+          "p95_us": 30625.719999999998,
+          "round": 4
+        }
+      ],
+      "spread_pct": 3.7800009207774545,
+      "warmup_iterations": 3
+    },
+    {
+      "iterations_per_round": 30,
+      "lib": "diesel-async",
+      "median_us": 20082.0385,
+      "op": "bulk_insert_1000",
+      "ops_per_sec": 49.79574160262665,
+      "pooled_p95_us": 30652.48,
+      "round_median_max_us": 20503.0105,
+      "round_median_min_us": 19754.324,
+      "rounds": [
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 32418.906999999996,
+          "mean_us": 21487.06653333333,
+          "median_us": 20082.0385,
+          "min_us": 19086.658,
+          "p95_us": 32198.43,
+          "round": 0
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 30652.48,
+          "mean_us": 21686.6348,
+          "median_us": 20503.0105,
+          "min_us": 18838.097,
+          "p95_us": 28114.642,
+          "round": 1
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 35710.791,
+          "mean_us": 21433.248466666664,
+          "median_us": 19832.2195,
+          "min_us": 18743.683,
+          "p95_us": 34956.782,
+          "round": 2
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 30054.254,
+          "mean_us": 21759.5205,
+          "median_us": 20479.177499999998,
+          "min_us": 18942.202,
+          "p95_us": 29545.373,
+          "round": 3
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 40277.021,
+          "mean_us": 20929.725899999998,
+          "median_us": 19754.324,
+          "min_us": 18842.296000000002,
+          "p95_us": 33854.002,
+          "round": 4
+        }
+      ],
+      "spread_pct": 3.7281399495374927,
+      "warmup_iterations": 3
+    },
+    {
+      "iterations_per_round": 30,
+      "lib": "sqlx",
+      "median_us": 17583.7875,
+      "op": "bulk_insert_1000",
+      "ops_per_sec": 56.87056898293386,
+      "pooled_p95_us": 26879.121,
+      "round_median_max_us": 19717.304,
+      "round_median_min_us": 17187.6705,
+      "rounds": [
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 95523.84899999999,
+          "mean_us": 23063.898266666667,
+          "median_us": 18365.747499999998,
+          "min_us": 16564.173000000003,
+          "p95_us": 36461.956,
+          "round": 0
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 27620.759000000002,
+          "mean_us": 19394.759,
+          "median_us": 17583.7875,
+          "min_us": 16449.994,
+          "p95_us": 26879.121,
+          "round": 1
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 26269.128999999997,
+          "mean_us": 17588.581466666663,
+          "median_us": 17187.6705,
+          "min_us": 16377.824999999999,
+          "p95_us": 18918.572,
+          "round": 2
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 31887.815,
+          "mean_us": 20646.052366666667,
+          "median_us": 19717.304,
+          "min_us": 16492.163,
+          "p95_us": 30746.984,
+          "round": 3
+        },
+        {
+          "checksum": 15015000,
+          "iterations": 30,
+          "max_us": 26364.648,
+          "mean_us": 18361.26883333333,
+          "median_us": 17378.6925,
+          "min_us": 16393.643,
+          "p95_us": 23663.083000000002,
+          "round": 4
+        }
+      ],
+      "spread_pct": 14.386169646329042,
+      "warmup_iterations": 3
+    },
+    {
+      "iterations_per_round": 200,
+      "lib": "relora",
+      "median_us": 5730.5545,
+      "op": "eager_load_100_users_x_10_posts",
+      "ops_per_sec": 174.50318289443018,
+      "pooled_p95_us": 7444.9,
+      "round_median_max_us": 6015.397,
+      "round_median_min_us": 5690.469,
+      "rounds": [
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 8576.942000000001,
+          "mean_us": 5948.7426000000005,
+          "median_us": 5730.5545,
+          "min_us": 5304.849999999999,
+          "p95_us": 7160.660999999999,
+          "round": 0
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 23953.876,
+          "mean_us": 6180.227845000004,
+          "median_us": 5690.469,
+          "min_us": 5231.885,
+          "p95_us": 8069.101000000001,
+          "round": 1
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 8713.665,
+          "mean_us": 5957.583339999999,
+          "median_us": 5712.7155,
+          "min_us": 5280.433999999999,
+          "p95_us": 7301.577,
+          "round": 2
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 18377.331000000002,
+          "mean_us": 6272.192450000001,
+          "median_us": 6015.397,
+          "min_us": 5294.509999999999,
+          "p95_us": 7682.571,
+          "round": 3
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 10766.562,
+          "mean_us": 6069.496070000001,
+          "median_us": 5828.881,
+          "min_us": 5333.313999999999,
+          "p95_us": 7175.921,
+          "round": 4
+        }
+      ],
+      "spread_pct": 5.67009702115214,
+      "warmup_iterations": 20
+    },
+    {
+      "iterations_per_round": 200,
+      "lib": "sea-orm",
+      "median_us": 4718.235,
+      "op": "eager_load_100_users_x_10_posts",
+      "ops_per_sec": 211.94366113599685,
+      "pooled_p95_us": 6912.2519999999995,
+      "round_median_max_us": 5070.764499999999,
+      "round_median_min_us": 4564.2675,
+      "rounds": [
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 7395.619,
+          "mean_us": 4782.743025000001,
+          "median_us": 4564.2675,
+          "min_us": 4225.503000000001,
+          "p95_us": 6000.083,
+          "round": 0
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 28422.564000000002,
+          "mean_us": 5315.961805,
+          "median_us": 4718.235,
+          "min_us": 4246.752,
+          "p95_us": 7239.464,
+          "round": 1
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 24187.112,
+          "mean_us": 5291.17984,
+          "median_us": 4689.3634999999995,
+          "min_us": 4359.965,
+          "p95_us": 8236.155,
+          "round": 2
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 30079.508,
+          "mean_us": 5679.127385,
+          "median_us": 5070.764499999999,
+          "min_us": 4386.175,
+          "p95_us": 8257.053,
+          "round": 3
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 7238.947,
+          "mean_us": 5000.460429999999,
+          "median_us": 4760.8965,
+          "min_us": 4366.312,
+          "p95_us": 5899.822,
+          "round": 4
+        }
+      ],
+      "spread_pct": 10.734882853439887,
+      "warmup_iterations": 20
+    },
+    {
+      "iterations_per_round": 200,
+      "lib": "diesel-async",
+      "median_us": 2919.4719999999998,
+      "op": "eager_load_100_users_x_10_posts",
+      "ops_per_sec": 342.52768993845467,
+      "pooled_p95_us": 4256.153,
+      "round_median_max_us": 3097.9335,
+      "round_median_min_us": 2884.5955,
+      "rounds": [
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 4493.461,
+          "mean_us": 3070.407039999997,
+          "median_us": 2919.4719999999998,
+          "min_us": 2738.799,
+          "p95_us": 3784.295,
+          "round": 0
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 4432.49,
+          "mean_us": 2963.68564,
+          "median_us": 2908.8205,
+          "min_us": 2729.591,
+          "p95_us": 3293.223,
+          "round": 1
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 29003.781,
+          "mean_us": 3461.202979999998,
+          "median_us": 2998.9975,
+          "min_us": 2720.324,
+          "p95_us": 3953.819,
+          "round": 2
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 27482.289,
+          "mean_us": 3720.50856,
+          "median_us": 3097.9335,
+          "min_us": 2734.585,
+          "p95_us": 5706.446,
+          "round": 3
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 9863.068,
+          "mean_us": 3186.621179999998,
+          "median_us": 2884.5955,
+          "min_us": 2729.664,
+          "p95_us": 4400.581,
+          "round": 4
+        }
+      ],
+      "spread_pct": 7.30741723160901,
+      "warmup_iterations": 20
+    },
+    {
+      "iterations_per_round": 200,
+      "lib": "sqlx",
+      "median_us": 3462.1965,
+      "op": "eager_load_100_users_x_10_posts",
+      "ops_per_sec": 288.8339815489964,
+      "pooled_p95_us": 4382.256,
+      "round_median_max_us": 3531.4184999999998,
+      "round_median_min_us": 3412.6815,
+      "rounds": [
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 29444.370000000003,
+          "mean_us": 3828.4388600000025,
+          "median_us": 3421.92,
+          "min_us": 3179.056,
+          "p95_us": 5125.754,
+          "round": 0
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 5837.681,
+          "mean_us": 3511.340915000002,
+          "median_us": 3412.6815,
+          "min_us": 3148.62,
+          "p95_us": 4141.866,
+          "round": 1
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 8268.748,
+          "mean_us": 3575.0795249999996,
+          "median_us": 3462.1965,
+          "min_us": 3201.3070000000002,
+          "p95_us": 4211.991,
+          "round": 2
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 6583.316,
+          "mean_us": 3653.578010000001,
+          "median_us": 3531.4184999999998,
+          "min_us": 3208.881,
+          "p95_us": 4294.188,
+          "round": 3
+        },
+        {
+          "checksum": 101110000,
+          "iterations": 200,
+          "max_us": 8899.032,
+          "mean_us": 3656.521100000001,
+          "median_us": 3489.129,
+          "min_us": 3203.348,
+          "p95_us": 4436.806,
+          "round": 4
+        }
+      ],
+      "spread_pct": 3.4295280467183082,
+      "warmup_iterations": 20
+    },
+    {
+      "iterations_per_round": 1000,
+      "lib": "relora",
+      "median_us": 1596.7285,
+      "op": "aggregate_count",
+      "ops_per_sec": 626.2805480080051,
+      "pooled_p95_us": 2030.4479999999999,
+      "round_median_max_us": 1621.25,
+      "round_median_min_us": 1584.7224999999999,
+      "rounds": [
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 5325.437,
+          "mean_us": 1650.5769469999993,
+          "median_us": 1596.7285,
+          "min_us": 1440.612,
+          "p95_us": 1977.455,
+          "round": 0
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 18055.613,
+          "mean_us": 1743.8684390000021,
+          "median_us": 1584.7224999999999,
+          "min_us": 1438.016,
+          "p95_us": 2081.5260000000003,
+          "round": 1
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 2518.022,
+          "mean_us": 1630.8662270000032,
+          "median_us": 1604.6460000000002,
+          "min_us": 1444.172,
+          "p95_us": 1887.773,
+          "round": 2
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 4770.793,
+          "mean_us": 1705.681766000001,
+          "median_us": 1621.25,
+          "min_us": 1436.2839999999999,
+          "p95_us": 2545.061,
+          "round": 3
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 16472.75,
+          "mean_us": 1681.5789169999982,
+          "median_us": 1587.3935000000001,
+          "min_us": 1443.3149999999998,
+          "p95_us": 2071.405,
+          "round": 4
+        }
+      ],
+      "spread_pct": 2.28764627173625,
+      "warmup_iterations": 100
+    },
+    {
+      "iterations_per_round": 1000,
+      "lib": "sea-orm",
+      "median_us": 1627.853,
+      "op": "aggregate_count",
+      "ops_per_sec": 614.3060829202636,
+      "pooled_p95_us": 2899.8050000000003,
+      "round_median_max_us": 1888.211,
+      "round_median_min_us": 1599.183,
+      "rounds": [
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 19012.721999999998,
+          "mean_us": 1728.0159910000016,
+          "median_us": 1630.241,
+          "min_us": 1451.616,
+          "p95_us": 2029.0629999999999,
+          "round": 0
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 13240.152999999998,
+          "mean_us": 1774.391728999999,
+          "median_us": 1614.7285000000002,
+          "min_us": 1439.268,
+          "p95_us": 2823.453,
+          "round": 1
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 24099.987,
+          "mean_us": 2320.1479400000003,
+          "median_us": 1888.211,
+          "min_us": 1452.1219999999998,
+          "p95_us": 3828.0609999999997,
+          "round": 2
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 14038.913999999999,
+          "mean_us": 1721.5159390000003,
+          "median_us": 1599.183,
+          "min_us": 1455.9830000000002,
+          "p95_us": 2079.98,
+          "round": 3
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 3676.961,
+          "mean_us": 1650.0934799999995,
+          "median_us": 1627.853,
+          "min_us": 1453.8680000000002,
+          "p95_us": 1841.603,
+          "round": 4
+        }
+      ],
+      "spread_pct": 17.755165853427798,
+      "warmup_iterations": 100
+    },
+    {
+      "iterations_per_round": 1000,
+      "lib": "diesel-async",
+      "median_us": 1605.3319999999999,
+      "op": "aggregate_count",
+      "ops_per_sec": 622.9241054186923,
+      "pooled_p95_us": 2414.7909999999997,
+      "round_median_max_us": 1668.9405000000002,
+      "round_median_min_us": 1524.604,
+      "rounds": [
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 16963.027,
+          "mean_us": 1725.9386779999988,
+          "median_us": 1605.3319999999999,
+          "min_us": 1448.738,
+          "p95_us": 2169.898,
+          "round": 0
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 27424.117000000002,
+          "mean_us": 1820.9285509999997,
+          "median_us": 1615.269,
+          "min_us": 1446.4530000000002,
+          "p95_us": 2706.39,
+          "round": 1
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 5925.436,
+          "mean_us": 1807.6393370000028,
+          "median_us": 1668.9405000000002,
+          "min_us": 1456.702,
+          "p95_us": 2716.756,
+          "round": 2
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 4208.869,
+          "mean_us": 1728.7477809999996,
+          "median_us": 1598.8139999999999,
+          "min_us": 1446.613,
+          "p95_us": 2768.384,
+          "round": 3
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 5141.782,
+          "mean_us": 1590.089007000002,
+          "median_us": 1524.604,
+          "min_us": 1446.866,
+          "p95_us": 1828.953,
+          "round": 4
+        }
+      ],
+      "spread_pct": 8.991068514176515,
+      "warmup_iterations": 100
+    },
+    {
+      "iterations_per_round": 1000,
+      "lib": "sqlx",
+      "median_us": 1619.157,
+      "op": "aggregate_count",
+      "ops_per_sec": 617.6053341337499,
+      "pooled_p95_us": 2102.881,
+      "round_median_max_us": 1638.6454999999999,
+      "round_median_min_us": 1602.083,
+      "rounds": [
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 4929.327,
+          "mean_us": 1654.5922530000005,
+          "median_us": 1619.157,
+          "min_us": 1439.33,
+          "p95_us": 1909.837,
+          "round": 0
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 4922.566,
+          "mean_us": 1681.0517280000015,
+          "median_us": 1605.108,
+          "min_us": 1431.9470000000001,
+          "p95_us": 2359.775,
+          "round": 1
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 18808.073,
+          "mean_us": 1832.6028260000005,
+          "median_us": 1627.5515,
+          "min_us": 1439.396,
+          "p95_us": 2670.408,
+          "round": 2
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 9468.683,
+          "mean_us": 1723.1387580000007,
+          "median_us": 1638.6454999999999,
+          "min_us": 1436.549,
+          "p95_us": 2066.841,
+          "round": 3
+        },
+        {
+          "checksum": 10000000,
+          "iterations": 1000,
+          "max_us": 4164.206999999999,
+          "mean_us": 1637.1328920000024,
+          "median_us": 1602.083,
+          "min_us": 1436.396,
+          "p95_us": 1847.246,
+          "round": 4
+        }
+      ],
+      "spread_pct": 2.258119502926509,
+      "warmup_iterations": 100
+    }
+  ],
+  "rounds": 5,
+  "verifications": [
+    {
+      "checksum": 5170000,
+      "lib": "relora",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 0,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "sea-orm",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 0,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "diesel-async",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 0,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "sqlx",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 0,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "sea-orm",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 1,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "diesel-async",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 1,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "sqlx",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 1,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "relora",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 1,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "diesel-async",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 2,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "sqlx",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 2,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "relora",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 2,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "sea-orm",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 2,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "sqlx",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 3,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "relora",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 3,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "sea-orm",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 3,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "diesel-async",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 3,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "relora",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 4,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "sea-orm",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 4,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "diesel-async",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 4,
+      "users": 10550
+    },
+    {
+      "checksum": 5170000,
+      "lib": "sqlx",
+      "op": "insert_single",
+      "posts": 1000,
+      "round": 4,
+      "users": 10550
+    },
+    {
+      "checksum": 5070892,
+      "lib": "relora",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "sea-orm",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "diesel-async",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "sqlx",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "sea-orm",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "diesel-async",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "sqlx",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "relora",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "diesel-async",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "sqlx",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "relora",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "sea-orm",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "sqlx",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "relora",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "sea-orm",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "diesel-async",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "relora",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "sea-orm",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "diesel-async",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 5070892,
+      "lib": "sqlx",
+      "op": "find_by_pk",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "relora",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "sea-orm",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "diesel-async",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "sqlx",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "sea-orm",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "diesel-async",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "sqlx",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "relora",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "diesel-async",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "sqlx",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "relora",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "sea-orm",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "sqlx",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "relora",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "sea-orm",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "diesel-async",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "relora",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "sea-orm",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "diesel-async",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 3016200,
+      "lib": "sqlx",
+      "op": "filtered_list_limit_100",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "relora",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "sea-orm",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "diesel-async",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "sqlx",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "sea-orm",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "diesel-async",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "sqlx",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "relora",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "diesel-async",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "sqlx",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "relora",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "sea-orm",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "sqlx",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "relora",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "sea-orm",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "diesel-async",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "relora",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "sea-orm",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "diesel-async",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 2530500,
+      "lib": "sqlx",
+      "op": "update_by_pk",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "relora",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 0,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "sea-orm",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 0,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "diesel-async",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 0,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "sqlx",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 0,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "sea-orm",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 1,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "diesel-async",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 1,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "sqlx",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 1,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "relora",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 1,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "diesel-async",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 2,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "sqlx",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 2,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "relora",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 2,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "sea-orm",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 2,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "sqlx",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 3,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "relora",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 3,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "sea-orm",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 3,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "diesel-async",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 3,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "relora",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 4,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "sea-orm",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 4,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "diesel-async",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 4,
+      "users": 1000
+    },
+    {
+      "checksum": 15015000,
+      "lib": "sqlx",
+      "op": "bulk_insert_1000",
+      "posts": 0,
+      "round": 4,
+      "users": 1000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "relora",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "sea-orm",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "diesel-async",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "sqlx",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "sea-orm",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "diesel-async",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "sqlx",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "relora",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "diesel-async",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "sqlx",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "relora",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "sea-orm",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "sqlx",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "relora",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "sea-orm",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "diesel-async",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "relora",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "sea-orm",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "diesel-async",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 101110000,
+      "lib": "sqlx",
+      "op": "eager_load_100_users_x_10_posts",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "relora",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "sea-orm",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "diesel-async",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "sqlx",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 0,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "sea-orm",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "diesel-async",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "sqlx",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "relora",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 1,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "diesel-async",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "sqlx",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "relora",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "sea-orm",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 2,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "sqlx",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "relora",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "sea-orm",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "diesel-async",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 3,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "relora",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "sea-orm",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "diesel-async",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    },
+    {
+      "checksum": 10000000,
+      "lib": "sqlx",
+      "op": "aggregate_count",
+      "posts": 1000,
+      "round": 4,
+      "users": 10000
+    }
+  ]
+}
