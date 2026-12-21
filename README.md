@@ -5,7 +5,7 @@ plain structs, a typed query builder as the foundation, and Active Record
 convenience for simple CRUD. Models are defined once with
 `#[derive(Model)]`.
 
-> **Status: early development.** Phases 0-5 are implemented:
+> **Status: 0.1.0, early development.** Phases 0-5 are implemented:
 > migrations (`relora-migrate` + `relora-cli`); model derive,
 > typed query builder (pagination, locking), Active Record with
 > soft-delete and optimistic locking, bulk insert/upsert,
@@ -14,9 +14,21 @@ convenience for simple CRUD. Models are defined once with
 > loading including nested includes (Phase 3); and transaction
 > retry/timeout polish, typed aggregates with
 > `group_by`/`HAVING`, typed inner/left joins, schema-drift
-> checking (`relora check`), and streaming fetch (Phase 4; see
-> below). Deferred items are listed under
+> checking (`relora check`), and streaming fetch (Phase 4); and
+> the SQLite backend with migrations and test support (Phase 5;
+> see below). Deferred items are listed under
 > [Deferred](#deferred). Do not use in production yet.
+
+## Install
+
+```toml
+[dependencies]
+relora = "0.1"
+# SQLite only:
+# relora = { version = "0.1", default-features = false, features = ["sqlite"] }
+```
+
+CLI: `cargo install relora-cli --version 0.1.0`
 
 ## Example
 

@@ -67,7 +67,7 @@
 //!
 //! # Status
 //!
-//! Early development. Implemented: migrations; the model
+//! Version 0.1.0, early development. Implemented: migrations; the model
 //! derive; the typed query builder (filters, locking, offset
 //! and keyset pagination); Active Record CRUD with soft-delete
 //! and optimistic locking; bulk insert/upsert; the Postgres
@@ -79,7 +79,8 @@
 //! typed aggregates with `group_by`/`HAVING`, typed
 //! inner/left joins (one per query), schema-drift checking
 //! (`relora check`), and streaming fetch (`fetch_stream`)
-//! (Phase 4). Deferred items are listed in each guide above
+//! (Phase 4); and the SQLite backend with migrations and
+//! test support (Phase 5). Deferred items are listed in each guide above
 //! and in the README. Do not use in production yet.
 //!
 //! # MSRV

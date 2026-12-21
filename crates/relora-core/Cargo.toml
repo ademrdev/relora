@@ -7,8 +7,13 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+readme = "README.md"
+documentation = "https://docs.rs/relora-core"
 keywords = ["orm", "sqlx", "async", "database", "query-builder"]
 categories = ["database"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints]
 workspace = true

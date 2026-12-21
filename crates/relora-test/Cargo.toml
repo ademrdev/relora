@@ -7,8 +7,13 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+readme = "README.md"
+documentation = "https://docs.rs/relora-test"
 keywords = ["orm", "testing", "postgres", "sqlite", "sqlx"]
 categories = ["database", "development-tools::testing"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints]
 workspace = true
@@ -27,12 +32,12 @@ postgres = [
 sqlite = ["dep:relora-sqlite", "relora-migrate/sqlite", "sqlx/sqlite-bundled"]
 
 [dependencies]
-relora-core = { version = "0.0.1", path = "../relora-core" }
-relora-migrate = { version = "0.0.1", path = "../relora-migrate", default-features = false }
-relora-postgres = { version = "0.0.1", path = "../relora-postgres", optional = true }
-relora-sqlite = { version = "0.0.1", path = "../relora-sqlite", optional = true }
+relora-core = { version = "0.1.0", path = "../relora-core" }
+relora-migrate = { version = "0.1.0", path = "../relora-migrate", default-features = false }
+relora-postgres = { version = "0.1.0", path = "../relora-postgres", optional = true }
+relora-sqlite = { version = "0.1.0", path = "../relora-sqlite", optional = true }
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio"] }
 
 [dev-dependencies]
-relora-macros = { version = "0.0.1", path = "../relora-macros" }
+relora-macros = { version = "0.1.0", path = "../relora-macros" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

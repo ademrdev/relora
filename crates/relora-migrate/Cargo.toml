@@ -7,8 +7,13 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+readme = "README.md"
+documentation = "https://docs.rs/relora-migrate"
 keywords = ["orm", "migrations", "postgres", "sqlite", "sqlx"]
 categories = ["database"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints]
 workspace = true
@@ -22,7 +27,7 @@ postgres = ["sqlx/postgres", "sqlx/tls-rustls-ring-webpki"]
 sqlite = ["sqlx/sqlite-bundled"]
 
 [dependencies]
-relora-macros = { version = "0.0.1", path = "../relora-macros" }
+relora-macros = { version = "0.1.0", path = "../relora-macros" }
 sha2 = "0.10"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio"] }
 thiserror = "2"

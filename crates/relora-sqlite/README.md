@@ -43,7 +43,7 @@ Most users should depend on the `relora` facade crate with the
 `sqlite` feature instead of this crate directly:
 
 ```toml
-relora = { version = "0.0.1", default-features = false, features = ["sqlite"] }
+relora = { version = "0.1.0", default-features = false, features = ["sqlite"] }
 ```
 
 A SQLite-only build compiles no Postgres driver or TLS stack.
