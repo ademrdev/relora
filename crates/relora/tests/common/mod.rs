@@ -105,6 +105,8 @@ pub struct Stub {
     pub model_rows: Mutex<VecDeque<Vec<Vec<Value>>>>,
     /// Queued `fetch_scalar_i64` results.
     pub scalars: Mutex<VecDeque<Option<i64>>>,
+    /// Queued `fetch_rows` results (raw value rows).
+    pub raw_rows: Mutex<VecDeque<Vec<RawRow>>>,
     /// Rows affected reported by `execute`.
     pub affected: u64,
 }
@@ -129,6 +131,24 @@ impl Stub {
     /// models other than `User`).
     pub fn queue_rows(&self, rows: Vec<Vec<Value>>) {
         self.model_rows.lock().unwrap().push_back(rows);
+    }
+
+    /// Queues one `fetch_rows` result as raw value rows
+    /// (aggregate terminals).
+    pub fn queue_raw_rows(&self, rows: Vec<Vec<Value>>) {
+        self.raw_rows.lock().unwrap().push_back(
+            rows.into_iter()
+                .map(|values| {
+                    RawRow::new(
+                        values
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, value)| (format!("c{i}"), value))
+                            .collect(),
+                    )
+                })
+                .collect(),
+        );
     }
 
     /// Queues one scalar result.
@@ -200,7 +220,13 @@ impl Executor for Stub {
             .lock()
             .unwrap()
             .push((sql.as_str().to_owned(), params));
-        std::future::ready(Ok(Vec::new()))
+        let rows = self
+            .raw_rows
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_default();
+        std::future::ready(Ok(rows))
     }
 }
 

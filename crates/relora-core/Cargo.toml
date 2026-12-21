@@ -12,6 +12,9 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+# Stream trait for fetch_stream; MIT OR Apache-2.0, already in the
+# tree via sqlx. Core stays runtime-agnostic (no Tokio/futures-util).
+futures-core = "0.3"
 jiff = { version = "1", default-features = false, features = ["std"] }
 serde_json = "1"
 thiserror = "2"

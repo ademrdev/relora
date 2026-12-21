@@ -43,8 +43,8 @@
 //! Nested includes (`include(User::POSTS.then(Post::COMMENTS))`)
 //! recurse the same way per level; see [`crate::include_spec`].
 //! Per-relation ordering, limits, filters, relation counts, and
-//! including soft-deleted targets are deferred to later Phase 3
-//! tasks; relation ordering is primary-key ascending for now.
+//! including soft-deleted targets are deferred; relation
+//! ordering is primary-key ascending for now.
 //!
 //! At most eight relations can be included per level (the
 //! include-set tuple arity); including the same relation twice

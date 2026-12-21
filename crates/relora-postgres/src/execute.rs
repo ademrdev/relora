@@ -170,7 +170,7 @@ fn bind_array(
 /// Builds a bound query. The SQL comes from Relora's generator or
 /// from an `AssertSqlSafe` raw call site; either way it is asserted
 /// safe here, at the single funnel point.
-fn bound_query(sql: &str, params: Vec<Value>) -> Result<PgQuery<'_>> {
+pub(crate) fn bound_query(sql: &str, params: Vec<Value>) -> Result<PgQuery<'_>> {
     let sql = cache_keyed_sql(sql, &params);
     bind_params(sqlx::query(sqlx::AssertSqlSafe(sql)), params)
 }

@@ -1,27 +1,32 @@
-//! Command implementations for `relora migrate ...`.
+//! Command implementations for `relora migrate ...` and
+//! `relora check`.
 
 use std::path::Path;
 
 use relora_migrate::{Migrator, MigratorOptions};
 
-use crate::args::{Command, MigrateArgs};
+use crate::args::{CheckArgs, CheckFormat, Command, MigrateArgs};
+use crate::output::{err_line, out_line, out_text};
 
-/// Executes a parsed command. Errors are display-ready messages that
-/// never contain the database URL or credentials.
-pub async fn execute(command: Command) -> Result<(), String> {
+/// Executes a parsed command, returning the process exit code
+/// (`0`, or `1` for `check` drift). Errors are display-ready
+/// messages that never contain the database URL or credentials;
+/// the caller maps them to exit `2` for `check`, `1` otherwise.
+pub async fn execute(command: Command) -> Result<u8, String> {
     match command {
-        Command::New { args, name } => new_migration(&args.dir, &name),
+        Command::Check { args } => check(&args).await,
+        Command::New { args, name } => new_migration(&args.dir, &name).map(|()| 0),
         Command::Run { args } => {
             let migrator = load(&args)?;
             let pool = connect(&args).await?;
             let report = migrator.run(&pool).await.map_err(|e| e.to_string())?;
             if report.applied.is_empty() {
-                println!("no pending migrations");
+                out_line("no pending migrations")?;
             }
             for applied in &report.applied {
-                println!("applied {}_{}", applied.version, applied.name);
+                out_line(&format!("applied {}_{}", applied.version, applied.name))?;
             }
-            Ok(())
+            Ok(0)
         }
         Command::Revert { args, steps } => {
             let migrator = load(&args)?;
@@ -31,19 +36,19 @@ pub async fn execute(command: Command) -> Result<(), String> {
                 .await
                 .map_err(|e| e.to_string())?;
             if report.reverted.is_empty() {
-                println!("nothing to revert");
+                out_line("nothing to revert")?;
             }
             for reverted in &report.reverted {
-                println!("reverted {}_{}", reverted.version, reverted.name);
+                out_line(&format!("reverted {}_{}", reverted.version, reverted.name))?;
             }
             if report.reverted.len() < report.requested {
-                println!(
+                out_line(&format!(
                     "note: requested {} step(s), only {} applied migration(s) existed",
                     report.requested,
                     report.reverted.len()
-                );
+                ))?;
             }
-            Ok(())
+            Ok(0)
         }
         Command::Status { args } => {
             let migrator = load(&args)?;
@@ -51,29 +56,29 @@ pub async fn execute(command: Command) -> Result<(), String> {
             let status = migrator.status(&pool).await.map_err(|e| e.to_string())?;
             for applied in &status.applied {
                 let mark = if applied.success { "applied" } else { "FAILED" };
-                println!("{mark}  {}_{}", applied.version, applied.name);
+                out_line(&format!("{mark}  {}_{}", applied.version, applied.name))?;
             }
             for pending in &status.pending {
-                println!("pending  {}", pending.id());
+                out_line(&format!("pending  {}", pending.id()))?;
             }
             if status.applied.is_empty() && status.pending.is_empty() {
-                println!("no migrations");
+                out_line("no migrations")?;
             }
-            Ok(())
+            Ok(0)
         }
         Command::Validate { args } => {
             let migrator = load(&args)?;
             let pool = connect(&args).await?;
             let report = migrator.validate(&pool).await.map_err(|e| e.to_string())?;
             if report.is_valid() {
-                println!(
+                out_line(&format!(
                     "valid: {} applied, {} pending",
                     report.applied_count, report.pending_count
-                );
-                Ok(())
+                ))?;
+                Ok(0)
             } else {
                 for issue in &report.issues {
-                    eprintln!("invalid: {issue}");
+                    err_line(&format!("invalid: {issue}"));
                 }
                 Err(format!("{} validation issue(s)", report.issues.len()))
             }
@@ -82,31 +87,97 @@ pub async fn execute(command: Command) -> Result<(), String> {
             args,
             reason,
             version,
-        } => {
-            let migrator = load(&args)?;
-            let pool = connect(&args).await?;
-            let outcomes = migrator
-                .repair(&pool, version, &reason)
-                .await
-                .map_err(|e| e.to_string())?;
-            if outcomes.is_empty() {
-                println!("nothing to repair");
-            }
-            for outcome in &outcomes {
-                println!(
-                    "repaired {}_{}: checksum {} -> {}",
-                    outcome.version, outcome.name, outcome.old_checksum, outcome.new_checksum
-                );
-                if outcome.was_dirty {
-                    eprintln!(
-                        "warning: {}_{} was dirty and is now marked applied; if it was a failed no-transaction revert, its down SQL may already have executed — verify the schema matches the applied state",
-                        outcome.version, outcome.name
-                    );
-                }
-            }
-            Ok(())
+        } => repair(&args, &reason, version).await,
+    }
+}
+
+/// `relora migrate repair`.
+async fn repair(args: &MigrateArgs, reason: &str, version: Option<i64>) -> Result<u8, String> {
+    let migrator = load(args)?;
+    let pool = connect(args).await?;
+    let outcomes = migrator
+        .repair(&pool, version, reason)
+        .await
+        .map_err(|e| e.to_string())?;
+    if outcomes.is_empty() {
+        out_line("nothing to repair")?;
+    }
+    for outcome in &outcomes {
+        out_line(&format!(
+            "repaired {}_{}: checksum {} -> {}",
+            outcome.version, outcome.name, outcome.old_checksum, outcome.new_checksum
+        ))?;
+        if outcome.was_dirty {
+            err_line(&format!(
+                "warning: {}_{} was dirty and is now marked applied; if it was a failed no-transaction revert, its down SQL may already have executed — verify the schema matches the applied state",
+                outcome.version, outcome.name
+            ));
         }
     }
+    Ok(0)
+}
+
+/// `relora check`: manifest file vs live schema. Returns the
+/// report exit code (`0` ok / `1` drift); any failure to run
+/// the check is an `Err` (exit `2` in `main`). The report goes
+/// to stdout in both formats; the database URL is never
+/// printed.
+async fn check(args: &CheckArgs) -> Result<u8, String> {
+    let text = read_manifest(&args.manifest)?;
+    let manifest = relora_core::SchemaManifest::from_json(&text).map_err(|e| e.to_string())?;
+    let url = resolve_url(args.database_url.as_deref())?;
+    let db = relora_postgres::Database::connect(&url)
+        .await
+        .map_err(|_| "failed to connect to database (check --database-url)".to_owned())?;
+    let report = relora_postgres::check_schema(&db, &manifest, &args.schema)
+        .await
+        .map_err(|e| e.to_string())?;
+    // Broken pipe keeps the report's exit code (see
+    // `output`); other write failures are check failures.
+    match args.format {
+        CheckFormat::Text => out_text(&report.render_text())?,
+        CheckFormat::Json => out_line(&report.to_json())?,
+    }
+    u8::try_from(report.exit_code())
+        .map_err(|_| "internal error: invalid report exit code".to_owned())
+}
+
+/// Reads the manifest file with a size cap (audit LOW):
+/// the file is checked against
+/// [`relora_core::MAX_MANIFEST_BYTES`] by metadata and read
+/// through a limited reader, so an oversized file is
+/// rejected without loading it into memory.
+fn read_manifest(path: &Path) -> Result<String, String> {
+    use std::io::Read as _;
+    let cap = relora_core::MAX_MANIFEST_BYTES;
+    let metadata = std::fs::metadata(path)
+        .map_err(|e| format!("cannot read manifest {}: {e}", path.display()))?;
+    if metadata.len() > cap as u64 {
+        return Err(format!(
+            "manifest {} is {} bytes, over the {cap}-byte limit",
+            path.display(),
+            metadata.len()
+        ));
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|e| format!("cannot read manifest {}: {e}", path.display()))?;
+    let mut text = String::new();
+    file.take(cap as u64 + 1)
+        .read_to_string(&mut text)
+        .map_err(|e| format!("cannot read manifest {}: {e}", path.display()))?;
+    if text.len() > cap {
+        return Err(format!(
+            "manifest {} is over the {cap}-byte limit",
+            path.display()
+        ));
+    }
+    Ok(text)
+}
+
+fn resolve_url(flag: Option<&str>) -> Result<String, String> {
+    flag.map(str::to_owned)
+        .or_else(|| std::env::var("DATABASE_URL").ok())
+        .ok_or_else(|| "no database URL: pass --database-url or set DATABASE_URL".to_owned())
 }
 
 fn load(args: &MigrateArgs) -> Result<Migrator, String> {
@@ -120,11 +191,7 @@ fn load(args: &MigrateArgs) -> Result<Migrator, String> {
 }
 
 async fn connect(args: &MigrateArgs) -> Result<sqlx::PgPool, String> {
-    let url = args
-        .database_url
-        .clone()
-        .or_else(|| std::env::var("DATABASE_URL").ok())
-        .ok_or_else(|| "no database URL: pass --database-url or set DATABASE_URL".to_owned())?;
+    let url = resolve_url(args.database_url.as_deref())?;
     sqlx::PgPool::connect(&url)
         .await
         .map_err(|_| "failed to connect to database (check --database-url)".to_owned())
@@ -161,12 +228,12 @@ fn new_migration(dir: &Path, name: &str) -> Result<(), String> {
     std::fs::write(&up_path, up).map_err(|e| format!("cannot write {}: {e}", up_path.display()))?;
     std::fs::write(&down_path, down)
         .map_err(|e| format!("cannot write {}: {e}", down_path.display()))?;
-    println!("created {}", up_path.display());
-    println!("created {}", down_path.display());
-    println!(
+    out_line(&format!("created {}", up_path.display()))?;
+    out_line(&format!("created {}", down_path.display()))?;
+    out_line(
         "warning: templates are not valid migrations yet; write the up SQL and \
-         down SQL (or the exact irreversible marker) before running"
-    );
+         down SQL (or the exact irreversible marker) before running",
+    )?;
     Ok(())
 }
 

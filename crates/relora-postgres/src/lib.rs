@@ -43,6 +43,25 @@
 //! are arbitrary-precision `numeric`) round to `f64` on
 //! decode/bind.
 //!
+//! Transactions: [`Database::transaction`] commits on `Ok` and
+//! rolls back on `Err`; [`TxOptions`] sets isolation level,
+//! read-only/deferrable, and a per-transaction `SET LOCAL
+//! statement_timeout` (the pool-wide equivalent is
+//! [`DatabaseOptions::statement_timeout`]); nesting is via
+//! [`Transaction::savepoint`]. Serialization failures (40001)
+//! and deadlocks (40P01) abort the whole transaction in
+//! Postgres — [`Database::transaction_with_retry`] retries it
+//! with bounded attempts and jittered exponential backoff.
+//! Dropping/aborting a transaction future rolls back and leaves
+//! the pool usable; cancelling mid-statement does not stop the
+//! server-side statement, so that connection stays busy until
+//! it ends (bound it with `statement_timeout`). Caught
+//! mid-statement cancellation inside a transaction never
+//! commits silently: commit rolls back with
+//! `Error::UnknownOutcome` (or the drained actual error).
+//! Only cancellation racing `COMMIT` itself may still have
+//! committed (see [`Transaction`]).
+//!
 //! Committing consumes the transaction, so use-after-commit is a
 //! compile error:
 //!
@@ -75,10 +94,15 @@ mod database;
 mod decode;
 mod error_map;
 mod execute;
+mod retry;
+mod schema_check;
+mod stream;
 mod temporal;
 mod transaction;
 
 pub use database::{Database, DatabaseOptions};
+pub use retry::{MAX_RETRY_ATTEMPTS, MAX_RETRY_BACKOFF, RetryOptions};
+pub use schema_check::{DEFAULT_SCHEMA, check_schema, introspect_schema};
 pub use transaction::{IsolationLevel, Transaction, TxOptions};
 
 /// Re-exported sqlx pool type for bring-your-own-pool interop.

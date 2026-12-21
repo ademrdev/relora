@@ -53,19 +53,20 @@ pub(crate) fn validate_relation<S: Model, T: Model>(
     meta: RelationMeta,
     expected: RelationMeta,
 ) -> Result<()> {
-    validate::<S, T>(meta, expected).map(|_| ())
+    validate_basic::<S, T>(meta, expected).map(|_| ())
 }
 
-/// Validates relation metadata against the source/target models:
-/// it must equal its marker's metadata (guarding forged
-/// descriptor/marker pairings), be a declared relation of the
-/// source with exactly this metadata, the target table must
-/// match, both key columns must exist, and the target must
-/// have a primary key to order by.
-pub(super) fn validate<S: Model, T: Model>(
+/// The checks shared by relation loading and joins: metadata
+/// must equal its marker's, be declared on the source with
+/// exactly this metadata, the target table must match, and
+/// both key columns must exist. Returns the key column names
+/// as `(source_column, target_column)`. Unlike [`validate`],
+/// no target primary key is required (joins do not order by
+/// it).
+pub(super) fn validate_basic<S: Model, T: Model>(
     meta: RelationMeta,
     expected: RelationMeta,
-) -> Result<RelationKeys> {
+) -> Result<(&'static str, &'static str)> {
     if meta != expected {
         return Err(Error::invalid_query(format!(
             "relation descriptor {} does not match its marker metadata ({}); \
@@ -93,6 +94,22 @@ pub(super) fn validate<S: Model, T: Model>(
         RelationKind::HasMany | RelationKind::HasOne => (meta.local_key, meta.foreign_key),
         RelationKind::BelongsTo => (meta.foreign_key, meta.local_key),
     };
+    column_index(&S::TABLE, parent_column, meta)?;
+    column_index(&T::TABLE, target_column, meta)?;
+    Ok((parent_column, target_column))
+}
+
+/// Validates relation metadata against the source/target models:
+/// it must equal its marker's metadata (guarding forged
+/// descriptor/marker pairings), be a declared relation of the
+/// source with exactly this metadata, the target table must
+/// match, both key columns must exist, and the target must
+/// have a primary key to order by.
+pub(super) fn validate<S: Model, T: Model>(
+    meta: RelationMeta,
+    expected: RelationMeta,
+) -> Result<RelationKeys> {
+    let (parent_column, target_column) = validate_basic::<S, T>(meta, expected)?;
     let parent_index = column_index(&S::TABLE, parent_column, meta)?;
     let target_index = column_index(&T::TABLE, target_column, meta)?;
     let target_pk = T::TABLE

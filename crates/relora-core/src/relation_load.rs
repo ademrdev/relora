@@ -62,6 +62,7 @@ mod validate;
 #[doc(hidden)]
 pub use loader::{ErasedExecutor, RelationLoader};
 pub(crate) use loader::{GenericLoader, check_no_duplicates};
+pub(crate) use validate::validate_relation;
 use validate::{RelationKeys, unmatched_error, validate};
 
 /// Lazy `has_many` load for one parent; generated accessor

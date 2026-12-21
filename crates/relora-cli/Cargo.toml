@@ -1,6 +1,6 @@
 [package]
 name = "relora-cli"
-description = "Command-line interface for Relora migrations."
+description = "Command-line interface for Relora migrations and schema-drift checking."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,7 +16,9 @@ name = "relora"
 path = "src/main.rs"
 
 [dependencies]
+relora-core = { version = "0.0.1", path = "../relora-core" }
 relora-migrate = { version = "0.0.1", path = "../relora-migrate" }
+relora-postgres = { version = "0.0.1", path = "../relora-postgres" }
 sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",
     "tls-rustls-ring-webpki",
@@ -25,3 +27,9 @@ sqlx = { version = "0.9", default-features = false, features = [
 tokio = { version = "1", features = ["rt-multi-thread"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+relora-core = { version = "0.0.1", path = "../relora-core" }
+relora-postgres = { version = "0.0.1", path = "../relora-postgres" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

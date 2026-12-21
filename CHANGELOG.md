@@ -71,6 +71,100 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   integration tests (`postgres_include`) against the Postgres
   service, failing loudly if `RELORA_TEST_DATABASE_URL` is
   missing (the tests otherwise skip silently).
+- Transaction polish (Phase 4 task 4.1):
+  `Database::transaction_retry` /
+  `transaction_with_retry` retry the whole transaction only
+  on serialization failure (40001) or deadlock (40P01),
+  including at `COMMIT`, with bounded attempts
+  (`RetryOptions`, default 5 total, hard cap 100) and
+  exponential backoff with equal jitter; no other error
+  retries, and the `AsyncFnMut` closure must be re-runnable
+  (re-read state per attempt, side effects idempotent or
+  deferred). `TxOptions::statement_timeout` sets a
+  per-transaction `SET LOCAL statement_timeout` overriding
+  the pool-level timeout for that transaction only (zero
+  rejected, sub-millisecond rounds up to 1ms, expiry is
+  `Error::QueryTimeout`). Cancellation semantics documented
+  and integration-tested: dropping/aborting rolls back and
+  never commits partial work, but mid-statement cancellation
+  does not interrupt the statement server-side (no cancel
+  request; the pooled connection stays busy until it
+  finishes — use `statement_timeout`), and cancellation
+  racing `COMMIT` may still have committed.
+- Typed aggregates (Phase 4 task 4.2): `count_column`,
+  `count_distinct`, `sum`, `avg`, `min`, `max` terminals and
+  aggregate expressions from column constants
+  (`Order::TOTAL.sum()`, `count()`), plus `group_by` with
+  `HAVING` comparisons, key/value ordering, and
+  limit/offset. Filters and soft-delete scope match row
+  fetches; empty input counts `0` and sums/averages/extremes
+  `None`. Postgres-honest result types (`i32` sum
+  `Option<i64>`, `i64` sum exact `Option<i128>`, float
+  sum/avg `Option<f64>`; `avg` documented as an `f64`
+  approximation); summing a non-numeric column is a compile
+  error. Multi-column `GROUP BY`, grouping sets/rollup/cube,
+  and multiple aggregates per grouped query are deferred.
+- Typed joins (Phase 4 task 4.3): `inner_join` / `left_join`
+  through a declared relation descriptor and
+  `inner_join_on` / `left_join_on` through an explicit typed
+  column equality (`Column::eq_column`; mismatched types and
+  wrong-direction relations are compile errors), fetching
+  `(M, N)` / `(M, Option<N>)` pairs. Per-side typed filters,
+  ordering, and soft-delete scopes; `match_filter_right` and
+  the right scope render in `ON` (unmatched left rows survive
+  as `None`), `filter_right` renders in `WHERE` (eliminates
+  unmatched left rows, as in SQL). Self-joins via `t0`/`t1`
+  aliasing; null keys never match; `has_one` cardinality is
+  not enforced (SQL pair semantics). One join per query;
+  chaining joins, join+`include`, and aggregating joined
+  pairs are deferred.
+- Schema-drift checking (Phase 4 task 4.4): `SchemaManifest`
+  built from model metadata (`SchemaManifest::builder()
+  .model::<User>().build()`, JSON via `to_json`/`from_json`),
+  `relora check --manifest <path> [--schema <name>]
+  [--format text|json]` in the CLI, and `check_schema` /
+  `introspect_schema` in `relora-postgres` (re-exported by the
+  facade). Exit codes `0` no error-severity drift, `1` drift,
+  `2` check failed; the schema is explicit (`search_path` not
+  consulted). Approximate by design: tables/columns/
+  nullability/primary keys/single-column uniqueness/mapped
+  types are checked (`TIMESTAMPTZ`/`JSONB` only); lengths,
+  defaults, check constraints, foreign keys,
+  non-unique/composite-unique indexes, and views are not.
+- Streaming fetch (Phase 4 task 4.5):
+  `User::query().fetch_stream(&db)` returns
+  `Result<ModelStream<'_, User>>` — a boxed
+  `Stream<Item = Result<User>>` (futures-core, re-exported as
+  `relora::Stream`) yielding rows one at a time with bounded
+  memory instead of collecting a `Vec`. Filters, soft-delete
+  scope, ordering, limit/offset, and row locking behave as in
+  `fetch_all`; invalid queries fail eagerly, execution/decode
+  failures arrive as one terminal `Err` item after the good
+  rows. Works on `Database` and `Transaction` (plus
+  `raw_fetch_stream` on both): a producer task owns the
+  connection and forwards decoded rows through a bounded
+  (16-row) channel, so delivery is poll-driven with
+  backpressure; nothing executes until first poll, and early
+  drop releases the pooled/transaction connection (the
+  in-flight statement is not cancelled server-side — see
+  `Query::fetch_stream` docs). `Executor::stream_models` is
+  the new trait method, with a buffered default over
+  `fetch_models` so custom executors keep working;
+  `OwnedSql` is its owned-SQL input. Join and
+  aggregate/grouped streaming are deferred.
+
+- Phase 4 integration/docs (task 4.6): facade crate docs
+  split into domain guide modules (`guides::relations`,
+  `guides::aggregates`, `guides::joins`,
+  `guides::schema_check`; documentation-only, API and
+  doctests preserved) so `crates/relora/src/lib.rs` is back
+  under the 500-line standard; README status/features cover
+  Phase 4 with a consolidated deferred list; CI's Postgres
+  integration step is named for Phase 2+3+4 and explicitly
+  runs the new Phase 4 integration targets (transaction
+  retry/timeout/cancellation, aggregates, joins, schema
+  check incl. CLI, streaming) against the Postgres service,
+  failing loudly if `RELORA_TEST_DATABASE_URL` is missing.
 
 ### Changed
 
@@ -98,6 +192,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Phase 4 audit 2 fixes: *caught* mid-statement
+  cancellation inside a transaction (client timeout /
+  `select!` loss, then closure `Ok`) no longer silently
+  rolls back while reporting success — an in-flight guard
+  armed on first poll records an unknown abort on drop
+  across executor, savepoint, internal-statement, and
+  stream-producer paths, commit rolls back with the new
+  distinguishable `Error::UnknownOutcome` (not
+  auto-retryable; a known error drained afterwards, e.g.
+  from a stream, replaces it and keeps its retryability),
+  a statement cancelled inside a savepoint recovers the
+  outer transaction, and cancelling the savepoint future
+  itself poisons the transaction; transaction streams
+  drain on every exit (terminal decode/database error,
+  consumer drop, failed send) and record the drained
+  error, and producer death records an unknown abort;
+  schema-check type mapping requires the resolved type
+  and array element type to live in `pg_catalog`, so a
+  user type shadowing a builtin (`app."int8"`) never
+  checks as the builtin. Also: manifest validation/diff
+  are hash-indexed (linear), duplicate manifest JSON keys
+  and control characters in manifest names are rejected
+  (report text escapes database-side control characters),
+  CLI parse errors never echo argv values and broken
+  pipes exit gracefully instead of panicking,
+  `RetryOptions` backoff is capped at 60s
+  (`MAX_RETRY_BACKOFF`), and oversized files split by
+  domain (`postgres_joins` checks, `relora-test` test-db
+  rollback/guard/teardown, transaction raw methods).
+- Phase 4 audit 1 fixes: a statement error caught inside a
+  transaction no longer silently rolls back while reporting
+  success — the transaction records its first aborting
+  error, `commit`/closure-`Ok` returns it (caught
+  40001/40P01 still retries), and `savepoint` recovers the
+  outer transaction; grouped `order_by_value` over an `i64`
+  sum orders numerically instead of lexicographically over
+  the `::TEXT` decode alias; left-join presence is decoded
+  from an explicit marker column (a matched row with a NULL
+  primary key is a decode error, not `None`); schema check
+  resolves domains recursively with domain `NOT NULL`/
+  defaults, `diff_schema`/`schema_manifest` validate the
+  manifest (both now return `Result`), insert-breaking
+  extra/default/generated drift is error-severity, and
+  manifest JSON is capped at 16 MiB; stream producers
+  observe consumer drop while waiting for a connection and
+  producer death yields a terminal error instead of a clean
+  end; CLI args `Debug` redacts the database URL, tracing
+  goes to stderr, duplicate flags error, and `--help` works
+  after subcommands; join `count`/`exists` validate
+  limit/offset; recording executor records streams on first
+  poll. Oversized Phase 4 files split by domain with no API
+  change.
 - Phase 3 audit 1 fixes: the include-set traits (`Includes`,
   `AppendInclude`, `IncludeSet`) are sealed and relation
   descriptors/metadata are derive-only (no public

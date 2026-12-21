@@ -22,7 +22,8 @@ sqlx = { version = "0.9", default-features = false, features = [
     "uuid",
     "json",
 ] }
-tokio = { version = "1", features = ["sync", "time"] }
+# rt+macros: the streaming producer task (spawn/select!); sync: tx mutex + stream channel.
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tracing = "0.1"
 uuid = { version = "1", features = ["std"] }
 

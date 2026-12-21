@@ -131,6 +131,20 @@ impl Condition {
     /// identifier in the metadata, or an `IN` list that would push
     /// the statement past the bound-parameter budget.
     pub fn write_sql(&self, out: &mut String, params: &mut Vec<Value>) -> Result<()> {
+        self.write_sql_qualified(out, params, None)
+    }
+
+    /// Like [`Condition::write_sql`], but every column reference
+    /// is qualified with a table alias (`"t0"."age"`), for join
+    /// statements where both tables may have same-named columns.
+    /// The qualifier is a Relora-chosen alias, validated and
+    /// quoted like any identifier.
+    pub(crate) fn write_sql_qualified(
+        &self,
+        out: &mut String,
+        params: &mut Vec<Value>,
+        qualifier: Option<&str>,
+    ) -> Result<()> {
         match self {
             // `= NULL` / `<> NULL` never match in SQL; equality
             // against NULL renders as IS [NOT] NULL with no bound
@@ -141,7 +155,7 @@ impl Condition {
                 op: Op::Eq,
                 value: Value::Null,
             } => {
-                out.push_str(&quote_ident(column)?);
+                write_qualified_column(out, qualifier, column)?;
                 out.push_str(" IS NULL");
                 Ok(())
             }
@@ -150,12 +164,12 @@ impl Condition {
                 op: Op::Ne,
                 value: Value::Null,
             } => {
-                out.push_str(&quote_ident(column)?);
+                write_qualified_column(out, qualifier, column)?;
                 out.push_str(" IS NOT NULL");
                 Ok(())
             }
             Self::Comparison { column, op, value } => {
-                out.push_str(&quote_ident(column)?);
+                write_qualified_column(out, qualifier, column)?;
                 out.push(' ');
                 out.push_str(op.as_sql());
                 params.push(value.clone());
@@ -169,7 +183,7 @@ impl Condition {
                 Ok(())
             }
             Self::IsNull { column, negated } => {
-                out.push_str(&quote_ident(column)?);
+                write_qualified_column(out, qualifier, column)?;
                 out.push_str(if *negated { " IS NOT NULL" } else { " IS NULL" });
                 Ok(())
             }
@@ -190,14 +204,14 @@ impl Condition {
                     )));
                 }
                 if bound.is_empty() {
-                    out.push_str(&quote_ident(column)?);
+                    write_qualified_column(out, qualifier, column)?;
                     out.push_str(" IS NULL");
                     return Ok(());
                 }
                 if has_null {
                     out.push('(');
                 }
-                out.push_str(&quote_ident(column)?);
+                write_qualified_column(out, qualifier, column)?;
                 out.push_str(" IN (");
                 for (i, value) in bound.iter().enumerate() {
                     if i > 0 {
@@ -209,30 +223,30 @@ impl Condition {
                 out.push(')');
                 if has_null {
                     out.push_str(" OR ");
-                    out.push_str(&quote_ident(column)?);
+                    write_qualified_column(out, qualifier, column)?;
                     out.push_str(" IS NULL)");
                 }
                 Ok(())
             }
             Self::And(left, right) => {
                 out.push('(');
-                left.write_sql(out, params)?;
+                left.write_sql_qualified(out, params, qualifier)?;
                 out.push_str(" AND ");
-                right.write_sql(out, params)?;
+                right.write_sql_qualified(out, params, qualifier)?;
                 out.push(')');
                 Ok(())
             }
             Self::Or(left, right) => {
                 out.push('(');
-                left.write_sql(out, params)?;
+                left.write_sql_qualified(out, params, qualifier)?;
                 out.push_str(" OR ");
-                right.write_sql(out, params)?;
+                right.write_sql_qualified(out, params, qualifier)?;
                 out.push(')');
                 Ok(())
             }
             Self::Not(inner) => {
                 out.push_str("(NOT ");
-                inner.write_sql(out, params)?;
+                inner.write_sql_qualified(out, params, qualifier)?;
                 out.push(')');
                 Ok(())
             }
@@ -257,6 +271,37 @@ impl Condition {
     }
 }
 
+impl Condition {
+    /// [`Condition::write_all`] with a table-alias qualifier on
+    /// every column reference (see
+    /// [`Condition::write_sql_qualified`]).
+    pub(crate) fn write_all_qualified(
+        conditions: &[Condition],
+        params: &mut Vec<Value>,
+        qualifier: &str,
+    ) -> Result<String> {
+        let mut out = String::new();
+        for (i, condition) in conditions.iter().enumerate() {
+            if i > 0 {
+                out.push_str(" AND ");
+            }
+            condition.write_sql_qualified(&mut out, params, Some(qualifier))?;
+        }
+        Ok(out)
+    }
+}
+
+/// Writes `"column"` or `"qualifier"."column"`, validating and
+/// quoting both identifiers.
+fn write_qualified_column(out: &mut String, qualifier: Option<&str>, column: &str) -> Result<()> {
+    if let Some(qualifier) = qualifier {
+        out.push_str(&quote_ident(qualifier)?);
+        out.push('.');
+    }
+    out.push_str(&quote_ident(column)?);
+    Ok(())
+}
+
 impl std::ops::Not for Condition {
     type Output = Condition;
 
@@ -265,233 +310,9 @@ impl std::ops::Not for Condition {
     }
 }
 
-/// Sort direction for an [`Order`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-    /// Ascending (`ASC`).
-    Asc,
-    /// Descending (`DESC`).
-    Desc,
-}
-
-impl Direction {
-    /// SQL spelling of the direction.
-    #[must_use]
-    pub const fn as_sql(self) -> &'static str {
-        match self {
-            Self::Asc => "ASC",
-            Self::Desc => "DESC",
-        }
-    }
-}
-
-/// One `ORDER BY` term, built from a column constant
-/// (`User::CREATED_AT.desc()`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Order {
-    /// Database column name.
-    pub column: &'static str,
-    /// Sort direction.
-    pub direction: Direction,
-}
-
-impl Order {
-    /// Renders `"column" ASC|DESC`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`crate::Error::InvalidQuery`] for an invalid identifier.
-    pub fn to_sql(&self) -> Result<String> {
-        Ok(format!(
-            "{} {}",
-            quote_ident(self.column)?,
-            self.direction.as_sql()
-        ))
-    }
-}
+mod order;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::error::Error;
+mod tests;
 
-    fn cmp(column: &'static str, op: Op, value: Value) -> Condition {
-        Condition::Comparison { column, op, value }
-    }
-
-    #[test]
-    fn renders_comparison_with_bound_param() {
-        let mut params = Vec::new();
-        let mut out = String::new();
-        cmp("age", Op::Gt, Value::I32(18))
-            .write_sql(&mut out, &mut params)
-            .unwrap();
-        assert_eq!(out, "\"age\" > $1");
-        assert_eq!(params, vec![Value::I32(18)]);
-    }
-
-    #[test]
-    fn placeholder_numbering_continues_from_existing_params() {
-        let mut params = vec![Value::Text("x".to_owned())];
-        let mut out = String::new();
-        cmp("age", Op::Eq, Value::I32(1))
-            .write_sql(&mut out, &mut params)
-            .unwrap();
-        assert_eq!(out, "\"age\" = $2");
-        assert_eq!(params.len(), 2);
-    }
-
-    #[test]
-    fn composites_are_parenthesized() {
-        let cond = cmp("a", Op::Eq, Value::I64(1))
-            .or(cmp("b", Op::Eq, Value::I64(2)))
-            .and(
-                Condition::IsNull {
-                    column: "deleted_at",
-                    negated: false,
-                }
-                .negate(),
-            );
-        let mut params = Vec::new();
-        let mut out = String::new();
-        cond.write_sql(&mut out, &mut params).unwrap();
-        assert_eq!(
-            out,
-            "((\"a\" = $1 OR \"b\" = $2) AND (NOT \"deleted_at\" IS NULL))"
-        );
-        assert_eq!(params.len(), 2);
-    }
-
-    #[test]
-    fn in_list_and_empty_in() {
-        let mut params = Vec::new();
-        let mut out = String::new();
-        Condition::In {
-            column: "id",
-            values: vec![Value::I64(1), Value::I64(2), Value::I64(3)],
-        }
-        .write_sql(&mut out, &mut params)
-        .unwrap();
-        assert_eq!(out, "\"id\" IN ($1, $2, $3)");
-
-        let mut params = Vec::new();
-        let mut out = String::new();
-        Condition::In {
-            column: "id",
-            values: vec![],
-        }
-        .write_sql(&mut out, &mut params)
-        .unwrap();
-        assert_eq!(out, "FALSE");
-        assert_eq!(params.len(), 0);
-    }
-
-    #[test]
-    fn null_equality_and_in_list_render_is_null() {
-        let mut params = Vec::new();
-        let mut out = String::new();
-        cmp("nickname", Op::Eq, Value::Null)
-            .write_sql(&mut out, &mut params)
-            .unwrap();
-        assert_eq!(out, "\"nickname\" IS NULL");
-        assert_eq!(params.len(), 0);
-
-        let mut out = String::new();
-        cmp("nickname", Op::Ne, Value::Null)
-            .write_sql(&mut out, &mut params)
-            .unwrap();
-        assert_eq!(out, "\"nickname\" IS NOT NULL");
-        assert_eq!(params.len(), 0);
-
-        let mut params = Vec::new();
-        let mut out = String::new();
-        Condition::In {
-            column: "nickname",
-            values: vec![Value::Text("a".to_owned()), Value::Null],
-        }
-        .write_sql(&mut out, &mut params)
-        .unwrap();
-        assert_eq!(out, "(\"nickname\" IN ($1) OR \"nickname\" IS NULL)");
-        assert_eq!(params, vec![Value::Text("a".to_owned())]);
-
-        let mut params = Vec::new();
-        let mut out = String::new();
-        Condition::In {
-            column: "nickname",
-            values: vec![Value::Null, Value::Null],
-        }
-        .write_sql(&mut out, &mut params)
-        .unwrap();
-        assert_eq!(out, "\"nickname\" IS NULL");
-        assert_eq!(params.len(), 0);
-    }
-
-    #[test]
-    fn in_list_param_budget_guard() {
-        let render = |count: usize, preseeded: usize| {
-            let mut params = vec![Value::I64(0); preseeded];
-            let mut out = String::new();
-            let values = (0..count)
-                .map(|i| Value::I64(i64::try_from(i).unwrap()))
-                .collect();
-            Condition::In {
-                column: "id",
-                values,
-            }
-            .write_sql(&mut out, &mut params)
-            .map(|()| params.len())
-        };
-        // Exactly at the budget renders; one over is InvalidQuery.
-        assert_eq!(render(MAX_IN_PARAMS, 0).unwrap(), MAX_IN_PARAMS);
-        let err = render(MAX_IN_PARAMS + 1, 0).unwrap_err();
-        assert!(matches!(err, Error::InvalidQuery { .. }), "{err:?}");
-        // Parameters already bound by earlier conditions count.
-        assert!(render(MAX_IN_PARAMS, 1).is_err());
-        assert_eq!(render(MAX_IN_PARAMS - 1, 1).unwrap(), MAX_IN_PARAMS);
-        // NULL entries render as IS NULL and bind nothing.
-        let mut params = Vec::new();
-        let mut out = String::new();
-        Condition::In {
-            column: "id",
-            values: vec![Value::Null; MAX_IN_PARAMS + 1],
-        }
-        .write_sql(&mut out, &mut params)
-        .unwrap();
-        assert_eq!(out, "\"id\" IS NULL");
-        assert_eq!(params.len(), 0);
-    }
-
-    #[test]
-    fn write_all_joins_with_and() {
-        let conds = vec![
-            cmp("a", Op::Eq, Value::Bool(true)),
-            Condition::IsNull {
-                column: "b",
-                negated: true,
-            },
-        ];
-        let mut params = Vec::new();
-        let sql = Condition::write_all(&conds, &mut params).unwrap();
-        assert_eq!(sql, "\"a\" = $1 AND \"b\" IS NOT NULL");
-        assert_eq!(Condition::write_all(&[], &mut params).unwrap(), "");
-    }
-
-    #[test]
-    fn invalid_identifier_is_rejected() {
-        let mut params = Vec::new();
-        let mut out = String::new();
-        let err = cmp("a\"; DROP TABLE users; --", Op::Eq, Value::I64(1))
-            .write_sql(&mut out, &mut params)
-            .unwrap_err();
-        assert!(matches!(err, Error::InvalidQuery { .. }));
-    }
-
-    #[test]
-    fn order_renders() {
-        let order = Order {
-            column: "created_at",
-            direction: Direction::Desc,
-        };
-        assert_eq!(order.to_sql().unwrap(), "\"created_at\" DESC");
-    }
-}
+pub use order::{Direction, Order};

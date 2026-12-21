@@ -2,120 +2,21 @@
 //! and transactions.
 
 use std::str::FromStr as _;
-use std::time::Duration;
 
-use relora_core::{AssertSqlSafe, Error, Executor, Model, RawRow, Result, Sql, Value};
+use relora_core::{
+    AssertSqlSafe, Error, Executor, Model, ModelStream, OwnedSql, RawRow, Result, Sql, Value,
+};
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 
 use crate::error_map::map_error;
 use crate::execute::{execute_on, fetch_models_on, fetch_rows_on, fetch_scalar_i64_on};
+use crate::stream::{StreamItem, produce_on, spawn_stream};
 use crate::transaction::{Transaction, TxOptions};
 
-/// Pool configuration for [`Database::connect_with`].
-#[derive(Debug, Clone)]
-pub struct DatabaseOptions {
-    /// Maximum pooled connections. Default 10.
-    pub max_connections: u32,
-    /// Minimum idle connections kept open. Default 0.
-    pub min_connections: u32,
-    /// How long to wait for a connection before
-    /// [`Error::PoolTimeout`]. Default 30s.
-    pub acquire_timeout: Duration,
-    /// Close connections idle longer than this. Default 10 minutes;
-    /// `None` disables.
-    pub idle_timeout: Option<Duration>,
-    /// Close connections older than this. Default 30 minutes;
-    /// `None` disables.
-    pub max_lifetime: Option<Duration>,
-    /// Ping connections before handing them out. Default `true`.
-    pub test_before_acquire: bool,
-    /// Per-statement timeout applied to every pooled connection
-    /// (Postgres `statement_timeout`). Default `None` (no
-    /// timeout). Exceeding it yields [`Error::QueryTimeout`].
-    /// Postgres takes whole milliseconds: the duration is
-    /// rounded *up* to the next millisecond (so a sub-millisecond
-    /// timeout becomes 1ms, never 0 — 0 would disable the
-    /// timeout in Postgres). Zero is rejected. Only applied by
-    /// [`Database::connect_with`]; a pool passed to
-    /// [`Database::from_pool`] keeps its own settings.
-    pub statement_timeout: Option<Duration>,
-}
+mod options;
 
-impl Default for DatabaseOptions {
-    fn default() -> Self {
-        Self {
-            max_connections: 10,
-            min_connections: 0,
-            acquire_timeout: Duration::from_secs(30),
-            idle_timeout: Some(Duration::from_mins(10)),
-            max_lifetime: Some(Duration::from_mins(30)),
-            test_before_acquire: true,
-            statement_timeout: None,
-        }
-    }
-}
-
-impl DatabaseOptions {
-    /// Validates option combinations before connecting.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::InvalidConfig`] for out-of-range values.
-    pub fn validate(&self) -> Result<()> {
-        if self.max_connections == 0 {
-            return Err(Error::invalid_config("max_connections must be at least 1"));
-        }
-        if self.min_connections > self.max_connections {
-            return Err(Error::invalid_config(
-                "min_connections cannot exceed max_connections",
-            ));
-        }
-        if self.acquire_timeout.is_zero() {
-            return Err(Error::invalid_config("acquire_timeout must be positive"));
-        }
-        if self.idle_timeout.is_some_and(|timeout| timeout.is_zero()) {
-            return Err(Error::invalid_config(
-                "idle_timeout must be positive when set",
-            ));
-        }
-        if self.max_lifetime.is_some_and(|timeout| timeout.is_zero()) {
-            return Err(Error::invalid_config(
-                "max_lifetime must be positive when set",
-            ));
-        }
-        if let Some(timeout) = self.statement_timeout {
-            statement_timeout_ms(timeout)?;
-        }
-        Ok(())
-    }
-}
-
-/// Converts a statement timeout to Postgres' whole milliseconds,
-/// rounding up: any positive sub-millisecond duration becomes
-/// 1ms. (Truncating would yield 0, which *disables*
-/// `statement_timeout` in Postgres — the opposite of the
-/// caller's intent.)
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidConfig`] for zero or a duration whose
-/// rounded-up milliseconds exceed `i32::MAX`.
-fn statement_timeout_ms(timeout: Duration) -> Result<u32> {
-    if timeout.is_zero() {
-        return Err(Error::invalid_config(
-            "statement_timeout must be positive (at least 1ms after rounding up); use None for no timeout",
-        ));
-    }
-    let ceil_ms = timeout.as_millis() + u128::from(!timeout.as_nanos().is_multiple_of(1_000_000));
-    u32::try_from(ceil_ms)
-        .ok()
-        .filter(|ms| *ms <= i32::MAX.cast_unsigned())
-        .ok_or_else(|| {
-            Error::invalid_config(
-                "statement_timeout must be positive and at most i32::MAX milliseconds",
-            )
-        })
-}
+pub use options::DatabaseOptions;
+pub(crate) use options::statement_timeout_ms;
 
 /// A Postgres database handle backed by a sqlx connection pool.
 ///
@@ -235,6 +136,29 @@ impl Database {
     /// `Ok`, rolls back when it returns `Err` (including via `?`
     /// early return).
     ///
+    /// Catching a statement error inside the closure and
+    /// returning `Ok` does **not** commit: any statement error
+    /// aborts the transaction in Postgres, so the commit
+    /// rolls back and this returns the original statement
+    /// error. Recover inside the transaction with
+    /// [`Transaction::savepoint`](crate::Transaction::savepoint),
+    /// which rolls back to before the error and restores the
+    /// outer transaction.
+    ///
+    /// Cancellation: dropping/aborting this future before commit
+    /// rolls the transaction back and leaves the pool usable; if
+    /// cancellation races the final `COMMIT`, the outcome is
+    /// unknown (see the cancellation notes on
+    /// [`Transaction`](crate::Transaction)). *Caught*
+    /// cancellation inside the closure — a statement future
+    /// dropped mid-flight, then `Ok` — likewise does not
+    /// commit: it rolls back with
+    /// [`Error::UnknownOutcome`], or the statement's actual
+    /// error if that is drained from the connection. For
+    /// automatic retry
+    /// on serialization failure / deadlock, see
+    /// [`Database::transaction_with_retry`].
+    ///
     /// ```no_run
     /// # async fn run(db: &relora_postgres::Database) -> relora_core::Result<()> {
     /// let total = db
@@ -330,6 +254,20 @@ impl Database {
         self.fetch_models(sql.into(), params).await
     }
 
+    /// Raw SQL escape hatch: streams models row by row. The
+    /// query must select exactly `M`'s columns in metadata
+    /// order. Same semantics as `Query::fetch_stream`: nothing
+    /// executes until first poll, one pooled connection is held
+    /// until the stream is exhausted or dropped, the first
+    /// `Err` item is terminal.
+    pub fn raw_fetch_stream<M: Model + 'static>(
+        &self,
+        sql: AssertSqlSafe<'_>,
+        params: Vec<Value>,
+    ) -> ModelStream<'_, M> {
+        self.stream_models(sql.into(), params)
+    }
+
     /// Raw SQL escape hatch: fetches an `i64` scalar.
     ///
     /// # Errors
@@ -385,84 +323,42 @@ impl Executor for Database {
         let mut conn = self.acquire().await?;
         fetch_rows_on(&mut conn, sql.as_str(), params).await
     }
+
+    fn stream_models<M: Model + 'static>(
+        &self,
+        sql: OwnedSql,
+        params: Vec<Value>,
+    ) -> ModelStream<'_, M> {
+        // The producer owns a pool clone and acquires its
+        // connection on first poll; the stream itself borrows
+        // nothing, but the signature keeps the `&self` lifetime
+        // so callers cannot outlive the handle they named.
+        let pool = self.pool.clone();
+        spawn_stream(move |sender| async move {
+            // Observe consumer drop while waiting for a pooled
+            // connection (audit MEDIUM): a stream dropped
+            // during a long pool wait must not later grab a
+            // connection and run its query into a dead channel.
+            let acquired = tokio::select! {
+                biased;
+                () = sender.closed() => return,
+                acquired = pool.acquire() => acquired,
+            };
+            match acquired {
+                Ok(mut conn) => produce_on(&mut conn, sql.as_str(), params, sender, None).await,
+                Err(error) => {
+                    let _ = sender
+                        .send(StreamItem::Row(Err(map_error("acquire connection", error))))
+                        .await;
+                }
+            }
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn options_validation() {
-        assert!(DatabaseOptions::default().validate().is_ok());
-        let bad = DatabaseOptions {
-            max_connections: 0,
-            ..DatabaseOptions::default()
-        };
-        assert!(matches!(bad.validate(), Err(Error::InvalidConfig { .. })));
-        let bad = DatabaseOptions {
-            min_connections: 20,
-            ..DatabaseOptions::default()
-        };
-        assert!(bad.validate().is_err());
-        let bad = DatabaseOptions {
-            acquire_timeout: Duration::ZERO,
-            ..DatabaseOptions::default()
-        };
-        assert!(bad.validate().is_err());
-        for bad in [
-            DatabaseOptions {
-                idle_timeout: Some(Duration::ZERO),
-                ..DatabaseOptions::default()
-            },
-            DatabaseOptions {
-                max_lifetime: Some(Duration::ZERO),
-                ..DatabaseOptions::default()
-            },
-            DatabaseOptions {
-                statement_timeout: Some(Duration::ZERO),
-                ..DatabaseOptions::default()
-            },
-            DatabaseOptions {
-                statement_timeout: Some(Duration::from_millis(
-                    u64::from(i32::MAX.cast_unsigned()) + 1,
-                )),
-                ..DatabaseOptions::default()
-            },
-        ] {
-            assert!(bad.validate().is_err(), "{bad:?}");
-        }
-        let good = DatabaseOptions {
-            statement_timeout: Some(Duration::from_secs(5)),
-            ..DatabaseOptions::default()
-        };
-        assert!(good.validate().is_ok());
-    }
-
-    #[test]
-    fn statement_timeout_rounds_up_never_to_zero() {
-        // Sub-millisecond must become 1ms, not 0 (0 disables
-        // statement_timeout in Postgres).
-        assert_eq!(statement_timeout_ms(Duration::from_micros(1)).unwrap(), 1);
-        assert_eq!(statement_timeout_ms(Duration::from_micros(500)).unwrap(), 1);
-        assert_eq!(statement_timeout_ms(Duration::from_micros(999)).unwrap(), 1);
-        assert_eq!(statement_timeout_ms(Duration::from_millis(1)).unwrap(), 1);
-        assert_eq!(
-            statement_timeout_ms(Duration::from_micros(1_500)).unwrap(),
-            2
-        );
-        assert_eq!(statement_timeout_ms(Duration::from_secs(5)).unwrap(), 5_000);
-        assert!(statement_timeout_ms(Duration::ZERO).is_err());
-        // Ceil can push the maximum over the i32 limit.
-        let max = Duration::from_millis(u64::from(i32::MAX.cast_unsigned()));
-        assert_eq!(statement_timeout_ms(max).unwrap(), i32::MAX.cast_unsigned());
-        assert!(statement_timeout_ms(max + Duration::from_micros(1)).is_err());
-        // A sub-ms option validates (it rounds up to 1ms).
-        let sub_ms = DatabaseOptions {
-            statement_timeout: Some(Duration::from_micros(500)),
-            ..DatabaseOptions::default()
-        };
-        assert!(sub_ms.validate().is_ok());
-    }
 
     #[tokio::test]
     async fn malformed_url_is_invalid_config_without_echo() {

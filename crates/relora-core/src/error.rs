@@ -164,6 +164,35 @@ pub enum Error {
     #[error("statement timed out [SQLSTATE 57014]")]
     QueryTimeout,
 
+    /// A statement (or savepoint/stream producer) inside a
+    /// transaction was dropped mid-flight — caught
+    /// cancellation/timeout, or producer death — so whether it
+    /// succeeded, failed, or aborted the transaction
+    /// server-side is unknown. The transaction is rolled back
+    /// and this error returned instead of risking a silent
+    /// rollback reported as success (or committing work the
+    /// caller believed cancelled). It is deliberately
+    /// distinguishable from every known statement error and
+    /// is *not* [`Error::is_retryable`]: the unknown cause
+    /// might be a serialization failure a retry would fix,
+    /// but might equally be a constraint violation or timeout
+    /// it would not, so automatic retry does not trigger on
+    /// it. (When the actual statement error is later drained
+    /// from the connection, that known error replaces this
+    /// one and its retryability is preserved.) Retrying the
+    /// whole transaction manually is safe with respect to
+    /// this transaction — it was rolled back — if the caller
+    /// knows the work is re-runnable. `operation` names the
+    /// in-flight operation only, never SQL or values.
+    #[error(
+        "transaction rolled back: {operation} was cancelled or lost \
+         mid-flight, so its outcome is unknown"
+    )]
+    UnknownOutcome {
+        /// In-flight operation label, e.g. `execute query`.
+        operation: String,
+    },
+
     /// A database integrity constraint was violated.
     #[error("{0}")]
     Constraint(Box<ConstraintViolation>),
@@ -324,6 +353,8 @@ pub enum ErrorKind {
     LockTimeout,
     /// [`Error::QueryTimeout`].
     QueryTimeout,
+    /// [`Error::UnknownOutcome`].
+    UnknownOutcome,
     /// [`Error::Constraint`].
     Constraint,
     /// [`Error::Database`].
@@ -351,6 +382,7 @@ impl Error {
             Self::Deadlock => ErrorKind::Deadlock,
             Self::LockTimeout => ErrorKind::LockTimeout,
             Self::QueryTimeout => ErrorKind::QueryTimeout,
+            Self::UnknownOutcome { .. } => ErrorKind::UnknownOutcome,
             Self::Constraint(_) => ErrorKind::Constraint,
             Self::Database(_) => ErrorKind::Database,
             Self::InvalidQuery { .. } => ErrorKind::InvalidQuery,
@@ -363,7 +395,9 @@ impl Error {
     /// `true` when retrying the whole operation/transaction may
     /// succeed: serialization failures, deadlocks, lock timeouts,
     /// and pool timeouts. (Query timeouts are excluded: the same
-    /// statement would presumably time out again.)
+    /// statement would presumably time out again.
+    /// [`Error::UnknownOutcome`] is excluded too: its cause is
+    /// unknown, so a blind retry cannot be assumed to help.)
     #[must_use]
     pub const fn is_retryable(&self) -> bool {
         matches!(
@@ -427,6 +461,10 @@ impl fmt::Debug for Error {
             Self::Deadlock => f.write_str("Deadlock"),
             Self::LockTimeout => f.write_str("LockTimeout"),
             Self::QueryTimeout => f.write_str("QueryTimeout"),
+            Self::UnknownOutcome { operation } => f
+                .debug_struct("UnknownOutcome")
+                .field("operation", operation)
+                .finish(),
             Self::Constraint(violation) => f.debug_tuple("Constraint").field(violation).finish(),
             Self::Database(details) => f.debug_tuple("Database").field(details).finish(),
             Self::InvalidQuery { message } => f
@@ -537,6 +575,14 @@ mod tests {
         assert!(Error::LockTimeout.is_retryable());
         assert!(Error::PoolTimeout.is_retryable());
         assert!(!Error::QueryTimeout.is_retryable());
+        // Unknown outcome: distinguishable, not auto-retryable
+        // (the cancelled statement's cause is unknown).
+        let unknown = Error::UnknownOutcome {
+            operation: "execute query".to_owned(),
+        };
+        assert_eq!(unknown.kind(), ErrorKind::UnknownOutcome);
+        assert!(!unknown.is_retryable());
+        assert!(unknown.to_string().contains("outcome is unknown"));
         assert!(!Error::invalid_query("x").is_retryable());
         // Conflict deliberately carries the caller-supplied pk.
         let conflict = Error::Conflict {

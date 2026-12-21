@@ -5,19 +5,18 @@ plain structs, a typed query builder as the foundation, and Active Record
 convenience for simple CRUD. Models are defined once with
 `#[derive(Model)]`.
 
-> **Status: early development.** Migrations (`relora-migrate` +
-> `relora-cli`) and Phase 2 (model derive, typed query builder
-> with pagination and locking, Active Record with soft-delete and
-> optimistic locking, bulk insert/upsert, Postgres driver, and
-> `relora-test`) are implemented. Phase 3 is in progress:
-> relation declarations (`has_many` / `has_one` / `belongs_to`),
-> lazy accessor methods (`user.posts(&db).await`), and batched
-> `include` eager loading (`Loaded<User, (UserPosts,)>`, with
-> non-included accessors as compile errors), including nested
-> includes (`include(User::POSTS.then(Post::COMMENTS))`, batched
-> per level), are in; per-relation ordering/limits/filters,
-> relation counts, and including soft-deleted targets are
-> deferred. Do not use in production yet.
+> **Status: early development.** Phases 0-4 are implemented:
+> migrations (`relora-migrate` + `relora-cli`); model derive,
+> typed query builder (pagination, locking), Active Record with
+> soft-delete and optimistic locking, bulk insert/upsert,
+> Postgres driver, and `relora-test` (Phase 2); relation
+> declarations, lazy accessors, and batched `include` eager
+> loading including nested includes (Phase 3); and transaction
+> retry/timeout polish, typed aggregates with
+> `group_by`/`HAVING`, typed inner/left joins, schema-drift
+> checking (`relora check`), and streaming fetch (Phase 4; see
+> below). Deferred items are listed under
+> [Deferred](#deferred). Do not use in production yet.
 
 ## Example
 
@@ -154,6 +153,185 @@ async fn run(db: &Database) -> relora::Result<()> {
 }
 ```
 
+## Phase 4: transactions, aggregates, joins, schema check, streaming
+
+**Transaction retry and timeout.** `db.transaction_retry(retry, f)`
+(and `transaction_with_retry(options, retry, f)` to also set
+`TxOptions`) retries the *whole* transaction only on
+serialization failure (SQLSTATE 40001) or deadlock (40P01) —
+including when the error surfaces at `COMMIT` — with bounded
+attempts and exponential backoff with jitter
+(`relora::postgres::RetryOptions`; default 5 attempts total,
+10ms initial backoff doubling to a 1s cap, hard caps
+100 attempts / 60s backoff). No other error retries. The closure is
+`AsyncFnMut` and may run several times with a fresh
+transaction each attempt: re-read state inside it, and keep
+non-transactional side effects idempotent or defer them until
+it returns `Ok`. `TxOptions::statement_timeout` applies a
+per-transaction timeout via `SET LOCAL statement_timeout`
+(overrides the pool-level `DatabaseOptions::statement_timeout`
+for that transaction only; zero is rejected, sub-millisecond
+rounds up to 1ms; exceeding it is `Error::QueryTimeout`).
+Catching a statement error inside a transaction and
+returning `Ok` does not commit: any statement error aborts
+the transaction in Postgres, so commit rolls back and
+returns the original error (a caught 40001/40P01 therefore
+still retries). Recover inside a transaction with
+`tx.savepoint(...)`, which rolls back to before the error
+and restores the outer transaction. *Caught* cancellation
+is handled the same way: a statement future dropped
+mid-flight inside a transaction (client-side timeout,
+`select!` loss) and then `Ok` does not commit — commit
+rolls back with the new `Error::UnknownOutcome` (or the
+statement's actual error when it is drained, e.g. from a
+stream), because the statement may still fail server-side
+and abort the transaction. That is conservative: a
+statement that in fact succeeded server-side also rolls
+back. Inside a savepoint it is savepoint-scoped (the
+outer transaction recovers); cancelling the savepoint
+future itself poisons the whole transaction.
+`UnknownOutcome` does not auto-retry (its cause is
+unknown). Cancellation: dropping/aborting a transaction
+rolls it back and never commits partial work, but
+cancelling mid-statement does not interrupt the statement
+server-side (sqlx sends no cancel request) — that pooled
+connection stays busy until the statement finishes, so a
+`statement_timeout` is recommended where cancellation is
+expected. Cancellation racing `COMMIT` itself is
+unknowable (it may have committed); reconcile with
+idempotency keys.
+
+**Aggregates and `group_by`.** Typed terminals on the builder
+(`count_column`, `count_distinct`, `sum`, `avg`, `min`, `max`)
+and aggregate expressions from column constants
+(`Order::TOTAL.sum()`, `relora::count()`), with the same
+filters and soft-delete scope as row fetches (trashed rows
+excluded by default). `group_by(column)` adds `HAVING`
+comparisons, ordering by key or value, and limit/offset.
+Empty input counts as `0`; `sum`/`avg`/`min`/`max` are `None`.
+Result types follow Postgres: `i32` sums to `Option<i64>`,
+`i64` sums to `Option<i128>` (exact `numeric`, never
+truncated), floats sum/average to `Option<f64>` (`avg` is an
+`f64` approximation of the exact average). Summing a
+non-numeric column does not compile.
+
+```rust
+use relora::count;
+
+let by_status: Vec<(String, u64)> = Order::query()
+    .filter(Order::PAID.eq(true))
+    .group_by(Order::STATUS)
+    .having(count().gt(2))
+    .aggregate(count())
+    .fetch(&db)
+    .await?;
+let revenue: Option<i128> = Order::query().sum(Order::TOTAL, &db).await?;
+```
+
+**Joins.** `inner_join` / `left_join` through a declared
+relation descriptor, or `inner_join_on` / `left_join_on` with
+an explicit typed equality (`User::ID.eq_column(Post::AUTHOR_ID)`)
+when no relation is declared; mismatched column types and
+wrong-direction relations do not compile. Inner joins fetch
+`(M, N)` pairs, left joins `(M, Option<N>)`. Both sides take
+typed filters and their own soft-delete scope:
+`match_filter_right` and the right scope restrict which right
+rows *match* (the `ON` clause, so unmatched left rows survive
+as `None`), while `filter_right` is a `WHERE` condition and
+eliminates unmatched left rows, as in SQL. Self-joins work
+(sides aliased `t0`/`t1`); a null join key never matches.
+One join per query for now (see Deferred).
+
+```rust
+let pairs: Vec<(User, Option<Post>)> = User::query()
+    .left_join(User::POSTS)
+    .match_filter_right(Post::TITLE.contains("rust"))
+    .fetch_all(&db)
+    .await?;
+```
+
+**Schema-drift checking (`relora check`).** Compile-time
+types do not check structs against the live database, and the
+CLI cannot know your Rust models, so the expected schema
+travels as a JSON manifest built from model metadata:
+
+```rust
+let manifest = relora::SchemaManifest::builder()
+    .model::<User>()
+    .model::<Post>()
+    .build()?;
+std::fs::write("schema-manifest.json", manifest.to_json())?;
+```
+
+```text
+relora check --manifest schema-manifest.json --database-url "$DATABASE_URL"
+# options: --schema <name> (default public; search_path is not
+# consulted), --format text|json. Exit 0 = no error-severity
+# drift, 1 = drift found, 2 = the check itself failed.
+```
+
+`relora::check_schema(&db, &manifest, "public")` is the
+library form. The check is approximate by design: it verifies
+tables, columns, nullability, primary keys, single-column
+uniqueness (valid, non-partial, non-expression unique index),
+and mapped types (`TIMESTAMPTZ`/`JSONB` only, as on decode;
+domain types resolve recursively to their base type,
+including domain `NOT NULL`/defaults; default *presence* is
+checked for `#[relora(default)]`/`generated` columns but
+default expressions are not compared; lengths/precisions,
+check constraints, foreign keys, and non-unique indexes are
+not checked; custom-typed columns skip the type check;
+views are not introspected, so a model mapped to a view
+reports as a missing table). Drift that breaks model
+inserts — an extra `NOT NULL` column with no default, or a
+missing generated/default on a `NOT NULL` column — is
+error-severity (exit `1`); other extra-column/default drift
+is a warning.
+
+**Streaming.** `User::query().fetch_stream(&db)?` returns a
+boxed `Stream<Item = Result<User>>` (`relora::Stream`
+re-exported; poll it with `futures`/`StreamExt` or
+`poll_fn`) yielding rows one at a time with bounded memory
+instead of collecting a `Vec`. Filters, scope, ordering,
+limit/offset, and locking behave as in `fetch_all`; invalid
+queries fail eagerly, later failures arrive as one terminal
+`Err` item. Works on `Database` and `Transaction` (plus
+`raw_fetch_stream`): nothing executes until first poll,
+delivery is poll-driven with backpressure (16-row buffer),
+and early drop releases the connection (the in-flight
+statement is not cancelled server-side; streaming bounds
+client memory, not server work — no server-side cursor).
+If the producer task dies mid-stream, the consumer gets a
+terminal `Err` item rather than a clean-looking end over a
+truncated result.
+
+## Deferred
+
+Honest list of what is **not** implemented yet:
+
+- Per-relation ordering/limits/filters, relation counts, and
+  including soft-deleted targets in lazy/`include` loading
+  (ordering is target primary key ascending; at most eight
+  relations per include level, same relation twice at one
+  level unsupported).
+- Multi-column `GROUP BY`, grouping sets/rollup/cube, and
+  multiple aggregates per grouped query (one aggregate per
+  query; array columns support `count`/`count_distinct`
+  but not `sum`/`avg`/`min`/`max`).
+- More than one join per query, composing joins with
+  `include`, and aggregating joined pairs.
+- Join/aggregate/grouped streaming (only plain model queries
+  and raw model streams).
+- `NUMERIC`/`Decimal` column support (decode error today;
+  `i64` aggregate sums still return exact `i128`).
+- Composite primary keys (compile error in the derive and
+  rejected in schema manifests).
+- Schema-check coverage beyond the approximate mapping
+  above (lengths/precisions, default expressions, check
+  constraints, foreign keys, non-unique/composite-unique
+  indexes, views).
+- SQLite backend (Phase 5); MySQL later.
+
 ## Testing
 
 No mock database: add `relora-test` under `[dev-dependencies]`
@@ -260,10 +438,11 @@ test_db.cleanup().await?;
 1. Phase 0 — Scaffold ✅
 2. Phase 1 — Migrations (`relora-migrate` + `relora-cli`) ✅
 3. Phase 2 — Core + Postgres CRUD ✅ (incl. `relora-test`)
-4. Phase 3 — Relations and eager loading (in progress:
-   declarations, lazy accessors, `include` + nested includes in;
-   per-relation ordering/limits/filters and counts deferred)
-5. Phase 4 — Transactions polish, aggregates, joins, schema check
+4. Phase 3 — Relations and eager loading ✅ (declarations, lazy
+   accessors, `include` + nested includes; per-relation
+   ordering/limits/filters and counts deferred)
+5. Phase 4 — Transactions polish (retry/timeout), aggregates,
+   joins, schema check, streaming ✅
 6. Phase 5 — SQLite backend
 
 ## MSRV

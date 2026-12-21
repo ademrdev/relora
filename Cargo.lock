@@ -917,7 +917,10 @@ dependencies = [
 name = "relora-cli"
 version = "0.0.1"
 dependencies = [
+ "relora-core",
  "relora-migrate",
+ "relora-postgres",
+ "serde_json",
  "sqlx",
  "tokio",
  "tracing",
@@ -928,6 +931,7 @@ dependencies = [
 name = "relora-core"
 version = "0.0.1"
 dependencies = [
+ "futures-core",
  "jiff",
  "serde_json",
  "thiserror",

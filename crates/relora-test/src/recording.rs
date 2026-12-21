@@ -7,9 +7,11 @@
 //! Statements are recorded when attempted, before execution, so
 //! failed queries count too (an N+1 guard should see them).
 
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll};
 
-use relora_core::{Executor, Model, RawRow, Result, Sql, Value};
+use relora_core::{Executor, Model, ModelStream, OwnedSql, RawRow, Result, Sql, Stream, Value};
 
 /// An [`Executor`] wrapper recording every SQL statement it runs.
 ///
@@ -185,6 +187,55 @@ impl<E: Executor> Executor for RecordingExecutor<E> {
         self.record(sql.as_str());
         self.inner.fetch_rows(sql, params).await
     }
+
+    fn stream_models<M: Model + 'static>(
+        &self,
+        sql: OwnedSql,
+        params: Vec<Value>,
+    ) -> ModelStream<'_, M> {
+        // Recorded on first poll, not at build (audit LOW):
+        // building a stream executes nothing, and a stream
+        // dropped unpolled must not count as a query. The
+        // inner stream is also built lazily on first poll.
+        Box::pin(RecordingStream {
+            executor: self,
+            queries: Arc::clone(&self.queries),
+            pending: Some((sql, params)),
+            inner: None,
+        })
+    }
+}
+
+/// Stream wrapper recording its statement on first poll.
+struct RecordingStream<'a, E, M> {
+    executor: &'a RecordingExecutor<E>,
+    queries: Arc<Mutex<Vec<String>>>,
+    pending: Option<(OwnedSql, Vec<Value>)>,
+    inner: Option<ModelStream<'a, M>>,
+}
+
+impl<E: Executor, M: Model + 'static> Stream for RecordingStream<'_, E, M> {
+    type Item = Result<M>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        // All fields are `Unpin` (references, `Arc`, options
+        // of owned data and a boxed stream).
+        let this = self.get_mut();
+        if this.inner.is_none() {
+            let Some((sql, params)) = this.pending.take() else {
+                return Poll::Ready(None);
+            };
+            this.queries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(sql.as_str().to_owned());
+            this.inner = Some(this.executor.inner.stream_models(sql, params));
+        }
+        match &mut this.inner {
+            Some(inner) => inner.as_mut().poll_next(cx),
+            None => Poll::Ready(None),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -327,5 +378,47 @@ mod tests {
     #[should_panic(expected = "expected 3 queries but recorded 0")]
     fn assert_query_count_panics_with_log() {
         RecordingExecutor::new(Stub).assert_query_count(3);
+    }
+
+    /// Regression (audit LOW): a stream is recorded on
+    /// first poll, not when built; dropped unpolled, it
+    /// records nothing.
+    #[test]
+    fn stream_recorded_on_first_poll_not_at_build() {
+        use std::task::{Context, Poll};
+
+        use relora_macros::Model;
+
+        #[derive(Debug, Model)]
+        #[relora(table = "recording_users", crate = "relora_core")]
+        struct RecordingUser {
+            #[relora(primary_key, generated)]
+            id: i64,
+        }
+
+        let recording = RecordingExecutor::new(Stub);
+        let mut stream = recording.stream_models::<RecordingUser>(
+            AssertSqlSafe("SELECT id FROM recording_users").into(),
+            vec![],
+        );
+        recording.assert_query_count(0);
+        let waker = std::task::Waker::noop();
+        let mut cx = Context::from_waker(waker);
+        // Stub fetch is empty: first poll records, then ends.
+        assert!(matches!(
+            stream.as_mut().poll_next(&mut cx),
+            Poll::Ready(None)
+        ));
+        recording.assert_query_count(1);
+        recording.assert_sql_contains("recording_users");
+        drop(stream);
+
+        // Built and dropped without polling: no recording.
+        let stream = recording.stream_models::<RecordingUser>(
+            AssertSqlSafe("SELECT id FROM recording_users").into(),
+            vec![],
+        );
+        drop(stream);
+        recording.assert_query_count(1);
     }
 }
