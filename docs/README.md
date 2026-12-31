@@ -38,11 +38,23 @@ updated: 2026-12-31
 
 ## Guides
 
+User guides below are also the source for `llms-full.txt`
+(regenerate with `just gen-llms` after editing them).
+
+- [Models, CRUD and queries](guides/models-and-queries.md): Install, derive attributes, connect, CRUD, query builder, raw SQL, errors — read when: writing or documenting user-facing model/query code. Status: accepted.
+- [Relations and eager loading](guides/relations.md): Declare relations, batched include, lazy accessors, limits — read when: touching relations. Status: accepted.
+- [Migrations and the CLI](guides/migrations.md): Paired SQL migrations, CLI commands, embedding — read when: touching migrations or the CLI. Status: accepted.
+- [Transactions, retry and timeouts](guides/transactions.md): Closure transactions, savepoints, retry, cancellation — read when: touching transactions. Status: accepted.
+- [Aggregates, joins and streaming](guides/aggregates-joins-streaming.md): Typed aggregates, group_by/HAVING, joins, streaming — read when: touching those builder surfaces. Status: accepted.
+- [Schema-drift checking](guides/schema-check.md): Manifest workflow, relora check exit codes — read when: touching schema check. Status: accepted.
+- [Testing with relora-test](guides/testing.md): Real-database test isolation — read when: writing user-facing tests or test support. Status: accepted.
 - [Development setup and gates](guides/development.md): Toolchain, test databases, exact gate commands — read when: setting up or verifying a change. Status: accepted.
 
 ## Reference
 
 - [Architecture reference: crate map and dependency rules](reference/architecture.md): Crate map, dependency direction, placement — read when: placing code or adding a crate. Status: accepted.
+- [Backends reference](reference/backends.md): Postgres vs SQLite feature matrix and dialect differences — read when: documenting backend behaviour. Status: accepted.
+- [Limitations, deferred items and type notes](reference/limitations.md): What is not implemented, type gotchas — read when: answering "does Relora support X". Status: accepted.
 
 ## Research
 

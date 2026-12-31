@@ -7,9 +7,12 @@ them. Detail lives in `docs/`; this file is the short, checkable rulebook.
 
 Audiences: the root `README.md` is for humans evaluating and using
 Relora; this file and `docs/` are for contributors and agents changing
-Relora; `llms.txt` (planned, see `docs/state/current.md`) is for AI
-assistants writing code that uses Relora. Keep each surface in its lane:
-no plan/spec material in the README, no user tutorial in `docs/`.
+Relora; `llms.txt`/`llms-full.txt` are for AI assistants writing code
+that uses Relora. Keep each surface in its lane: no plan/spec
+material in the README (≤320 lines, enforced), user guides in
+`docs/guides/` are the source for `llms-full.txt` — never hand-edit
+the generated file, run `just gen-llms` after editing guides or
+`llms.txt` key facts.
 
 ## Read first (in order; stop when you have enough)
 
@@ -97,6 +100,8 @@ just audit              # cargo audit (RustSec)
 just machete            # cargo machete crates (unused dependencies)
 just typos              # spell check
 just check-docs         # frontmatter, links, index, shims, line budgets
+just gen-llms           # regenerate llms-full.txt from guides
+just check-llms         # llms-full.txt drift gate
 just check-architecture # exact dependency allowlist + feature wiring
 just macro-probe        # macro compile probe (ignored by default)
 ```
