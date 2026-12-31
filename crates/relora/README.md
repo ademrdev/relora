@@ -8,7 +8,7 @@ relora = "0.1"  # Postgres; add features = ["sqlite"] for SQLite
 ```
 
 Part of [Relora](https://github.com/ademrdev/relora), an async-first
-Rust ORM for Postgres and SQLite (0.1.1, early development). All
+Rust ORM for Postgres and SQLite (0.1.2, early development). All
 crates version and publish in lockstep.
 
 - API reference: <https://docs.rs/relora>

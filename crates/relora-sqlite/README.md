@@ -3,7 +3,7 @@
 SQLite driver on sqlx: `Database` (including in-memory), transactions with immediate mode, value encode/decode and error mapping. Normally enabled through the facade's `sqlite` feature; depend on this directly only for driver-level APIs.
 
 Part of [Relora](https://github.com/ademrdev/relora), an async-first
-Rust ORM for Postgres and SQLite (0.1.1, early development). All
+Rust ORM for Postgres and SQLite (0.1.2, early development). All
 crates version and publish in lockstep.
 
 - API reference: <https://docs.rs/relora-sqlite>

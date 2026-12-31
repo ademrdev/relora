@@ -24,7 +24,7 @@ relora = "0.1"            # Postgres (default feature)
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-The current release is 0.1.1, early development with no production
+The current release is 0.1.2, early development with no production
 track record; the API may change before 1.0. MSRV is Rust 1.100
 (latest-stable policy). Backends are Postgres and SQLite only; MySQL
 was evaluated and deliberately deferred (ADR 0008).

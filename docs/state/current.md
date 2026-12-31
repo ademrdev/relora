@@ -62,14 +62,15 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
 
 ## In progress
 
-- Nothing. The template-standard programme is complete.
+- Release 0.1.2 prepared (2026-12-31): Ade reviewed the merged
+  programme and approved preparing the release. Version bumped,
+  changelog cut, `llms.txt` pins moved to `v0.1.2`. Awaiting
+  Ade's final go to tag `v0.1.2` and publish (runbook steps 6–8).
 
 ## Next
 
-- Ade's review of the merged programme (PRs 1–4 merged before
-  his review; PRs 5–8 merged on green CI + independent review),
-  then the release decision for the accumulated Unreleased
-  changes. Nothing is tagged or published until Ade decides.
+- On Ade's go: tag `v0.1.2` on the release merge commit, publish
+  the eight crates in runbook order, verify docs.rs/crates.io.
 
 ## Known gaps / traps
 
@@ -82,8 +83,8 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
 - `llms-full.txt` is generated: edit guides/`llms.txt`, then
   `just gen-llms`; never hand-edit the generated file.
   `llms.txt` links pin `v<workspace-version>` (never `main`);
-  bump pins with the version at release. The v0.1.1 tag
-  predates `llms.txt`, so pins resolve from the next tag.
+  bump pins with the version at release. Tags before v0.1.2
+  predate `llms.txt`; from v0.1.2 each tag carries its own.
 - `benches/` (~10,500 lines) sits outside the workspace; it is
   compile-checked weekly/on demand (`just check-benches`), never
   run in CI, and its numbers are dated 2026-12-21 evidence (see

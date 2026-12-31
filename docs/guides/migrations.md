@@ -15,7 +15,7 @@ lock-protected.
 
 ## CLI
 
-Install the CLI with `cargo install relora-cli --version 0.1.1`, then:
+Install the CLI with `cargo install relora-cli --version 0.1.2`, then:
 
 ```sh
 relora migrate new create_users        # paired .up.sql / .down.sql

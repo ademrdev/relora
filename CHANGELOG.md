@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-31
+
+Housekeeping release: documentation, CI, internal refactors and
+tests only. **No API or behaviour changes** from 0.1.1.
+
 ### Changed
 
 - Repository documentation organisation: added `AGENTS.md` (contributor
