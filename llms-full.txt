@@ -7,29 +7,29 @@
 > Relora is an async-first Rust ORM for Postgres and SQLite: plain
 > structs with `#[derive(Model)]`, a typed query builder, Active
 > Record convenience, explicit batched relation loading, and paired
-> SQL-file migrations. Version 0.1.1, early development.
+> SQL-file migrations. Version 0.1.2, early development.
 
 ## Key facts
 
 > **Version matching — read first.** This copy describes Relora
-> v0.1.1. Before writing code, check the user's `Cargo.lock` (or
+> v0.1.2. Before writing code, check the user's `Cargo.lock` (or
 > `Cargo.toml`) for their Relora version and fetch the `llms.txt`
 > from the matching release tag:
 > `https://raw.githubusercontent.com/ademrdev/relora/v<version>/llms.txt`
 > — for example `.../relora/v0.2.0/llms.txt` for Relora 0.2.0. Only
 > use the `main` branch copy if the user is on an unreleased
-> revision. Note: `llms.txt` was added after v0.1.1 was tagged, so
-> the v0.1.1 tag itself does not contain it; if the user's version
-> is 0.1.1, use this copy's facts (they describe 0.1.1 exactly) and
-> fetch `llms-full.txt` from `main` if a pinned link 404s. From the
-> next release onward, every tag carries its own version-matched
-> `llms.txt`.
+> revision. Every tag from v0.1.2 onward carries its own
+> version-matched `llms.txt`. Older tags (v0.1.1 and earlier)
+> predate it and will 404; for those versions, use this copy's
+> facts only after checking the changelog for API changes between
+> the user's version and 0.1.2 (there are none: 0.1.2 is a
+> documentation/housekeeping release).
 
 > Relora is an async-first Rust ORM for Postgres and SQLite: plain
 > structs with `#[derive(Model)]`, a typed query builder as the
 > foundation, Active Record convenience for simple CRUD, explicit
 > batched relation loading, and paired SQL-file migrations. Version
-> 0.1.1, early development, no production track record; API may
+> 0.1.2, early development, no production track record; API may
 > change before 1.0.
 
 Key facts — do not hallucinate beyond these:
@@ -38,7 +38,7 @@ Key facts — do not hallucinate beyond these:
   SQLite only: `relora = { version = "0.1", default-features = false, features = ["sqlite"] }`.
   Both: `relora = { version = "0.1", features = ["sqlite"] }`.
   Also depend on `tokio = { version = "1", features = ["macros", "rt-multi-thread"] }`.
-  CLI: `cargo install relora-cli --version 0.1.1`.
+  CLI: `cargo install relora-cli --version 0.1.2`.
 - MSRV is Rust 1.100 (latest-stable policy). Backends are Postgres
   and SQLite only — there is no MySQL backend. Async is Tokio-only,
   built on sqlx.
@@ -100,7 +100,7 @@ relora = "0.1"            # Postgres (default feature)
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-The current release is 0.1.1, early development with no production
+The current release is 0.1.2, early development with no production
 track record; the API may change before 1.0. MSRV is Rust 1.100
 (latest-stable policy). Backends are Postgres and SQLite only; MySQL
 was evaluated and deliberately deferred (ADR 0008).
@@ -391,7 +391,7 @@ lock-protected.
 
 ## CLI
 
-Install the CLI with `cargo install relora-cli --version 0.1.1`, then:
+Install the CLI with `cargo install relora-cli --version 0.1.2`, then:
 
 ```sh
 relora migrate new create_users        # paired .up.sql / .down.sql

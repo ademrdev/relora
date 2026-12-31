@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -22,11 +22,11 @@ repository = "https://github.com/ademrdev/relora"
 # Internal crates. The version repeats `[workspace.package] version`
 # because workspace dependency entries cannot reference it; a lockstep
 # release bump edits this file only (see docs/runbooks/release.md).
-relora-core = { version = "0.1.1", path = "crates/relora-core" }
-relora-macros = { version = "0.1.1", path = "crates/relora-macros" }
-relora-migrate = { version = "0.1.1", path = "crates/relora-migrate" }
-relora-postgres = { version = "0.1.1", path = "crates/relora-postgres" }
-relora-sqlite = { version = "0.1.1", path = "crates/relora-sqlite" }
+relora-core = { version = "0.1.2", path = "crates/relora-core" }
+relora-macros = { version = "0.1.2", path = "crates/relora-macros" }
+relora-migrate = { version = "0.1.2", path = "crates/relora-migrate" }
+relora-postgres = { version = "0.1.2", path = "crates/relora-postgres" }
+relora-sqlite = { version = "0.1.2", path = "crates/relora-sqlite" }
 # `relora`, `relora-cli` and `relora-test` have no in-workspace
 # dependents, so they get no entry here (Cargo warns on unused
 # workspace dependencies); their version is `[workspace.package]`.

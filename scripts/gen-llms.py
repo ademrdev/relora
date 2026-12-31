@@ -41,7 +41,7 @@ HEADER = """# Relora — complete usage manual
 > Relora is an async-first Rust ORM for Postgres and SQLite: plain
 > structs with `#[derive(Model)]`, a typed query builder, Active
 > Record convenience, explicit batched relation loading, and paired
-> SQL-file migrations. Version 0.1.1, early development.
+> SQL-file migrations. Version 0.1.2, early development.
 
 """
 
