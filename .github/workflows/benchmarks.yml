@@ -13,11 +13,6 @@ name: Benchmarks (compile check)
 # Wednesday 05:23 UTC avoids the Monday 06:00 UTC weekly runs of
 # ci.yml and codeql.yml.
 on:
-  # TEMPORARY (proof run only, reverted before merge): GitHub only
-  # allows workflow_dispatch for workflows on the default branch,
-  # so this branch-scoped push trigger proves the job on a runner.
-  push:
-    branches: [ci/benchmarks-checked]
   schedule:
     - cron: "23 5 * * 3"
   workflow_dispatch:
