@@ -51,7 +51,11 @@ SHIM_FORBIDDEN = ("unwrap", "clippy", "machete", "yagni", "kiss", "500-line")
 LINE_BUDGETS = {
     "AGENTS.md": 180,
     "docs/state/current.md": 100,
+    # Root README is for humans: decide in 2 minutes, try in 5.
+    # Depth belongs in docs/, linked not inlined (ADR 0009).
+    "README.md": 320,
 }
+CRATE_README_MAX_LINES = 80
 
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 FENCE_RE = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
@@ -216,6 +220,58 @@ def main() -> int:
         lines = len(path.read_text(encoding="utf-8").splitlines())
         if lines > budget:
             errors.append(f"{name}: {lines} lines exceeds budget of {budget}")
+
+    # Crate READMEs: short, crate-specific, never identical copies.
+    crate_readmes = sorted((ROOT / "crates").glob("*/README.md"))
+    seen: dict[str, str] = {}
+    for path in crate_readmes:
+        text = path.read_text(encoding="utf-8")
+        lines = len(text.splitlines())
+        if lines > CRATE_README_MAX_LINES:
+            errors.append(
+                f"{rel(path)}: {lines} lines exceeds crate README "
+                f"budget of {CRATE_README_MAX_LINES}"
+            )
+        if text in seen:
+            errors.append(
+                f"{rel(path)}: identical to {seen[text]}; crate "
+                "READMEs must be crate-specific"
+            )
+        seen[text] = rel(path)
+        check_links(path, text, errors)
+
+    # llms.txt format sanity (llmstxt.org): H1, blockquote summary,
+    # H2 sections whose entries are described links; local raw-GitHub
+    # links into this repo must resolve to real files.
+    llms = ROOT / "llms.txt"
+    if not llms.exists():
+        errors.append("llms.txt: missing")
+    else:
+        lines = llms.read_text(encoding="utf-8").splitlines()
+        if not lines or not lines[0].startswith("# "):
+            errors.append("llms.txt: first line must be an H1")
+        if not any(line.startswith("> ") for line in lines[:10]):
+            errors.append("llms.txt: missing blockquote summary near top")
+        in_section = False
+        raw_prefix = (
+            "https://raw.githubusercontent.com/ademrdev/relora/main/"
+        )
+        for line in lines:
+            if line.startswith("## "):
+                in_section = True
+            elif in_section and line.startswith("- "):
+                if not re.match(r"- \[[^\]]+\]\([^)]+\): ", line):
+                    errors.append(
+                        f"llms.txt: section entry is not a described "
+                        f"link: {line!r}"
+                    )
+                for target in LINK_RE.findall(line):
+                    if target.startswith(raw_prefix):
+                        local = ROOT / target[len(raw_prefix):]
+                        if not local.exists():
+                            errors.append(
+                                f"llms.txt: link to missing file {target}"
+                            )
 
     if errors:
         print(f"check-docs: {len(errors)} violation(s)")

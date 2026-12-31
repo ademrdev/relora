@@ -1,0 +1,85 @@
+# Relora
+
+> Relora is an async-first Rust ORM for Postgres and SQLite: plain
+> structs with `#[derive(Model)]`, a typed query builder as the
+> foundation, Active Record convenience for simple CRUD, explicit
+> batched relation loading, and paired SQL-file migrations. Version
+> 0.1.1, early development, no production track record; API may
+> change before 1.0.
+
+Key facts — do not hallucinate beyond these:
+
+- Install: `relora = "0.1"` is Postgres (default feature `postgres`).
+  SQLite only: `relora = { version = "0.1", default-features = false, features = ["sqlite"] }`.
+  Both: `relora = { version = "0.1", features = ["sqlite"] }`.
+  Also depend on `tokio = { version = "1", features = ["macros", "rt-multi-thread"] }`.
+  CLI: `cargo install relora-cli --version 0.1.1`.
+- MSRV is Rust 1.100 (latest-stable policy). Backends are Postgres
+  and SQLite only — there is no MySQL backend. Async is Tokio-only,
+  built on sqlx.
+- One plain struct = one table, defined once with
+  `#[derive(Model)]`. Exactly one `#[relora(primary_key)]` field;
+  composite primary keys are not supported. Relations are struct
+  declarations (`has_many`/`has_one`/`belongs_to` with explicit
+  `foreign_key`), never fields.
+- There is no identity map, no dirty tracking, no lazy-loading
+  proxies, and no schema sync: Relora never creates or alters tables
+  from models. Tables come from paired `.up.sql`/`.down.sql`
+  migration files you write, run explicitly (`relora migrate run`),
+  never auto-applied on startup, never generated from model diffs.
+- Inserts use generated `NewX` types, partial updates generated
+  `UpdateX` types (absent vs NULL vs value). Unique columns generate
+  `find_by_<field>`. Column constants are typed (`User::EMAIL`).
+- Relations load only explicitly: lazy accessor `user.posts(&db).await`
+  (one query) or `.include(User::POSTS)` on the builder (batched,
+  one `IN` query per relation per level, never N+1; nested via
+  `.then(..)`). Calling an accessor that was not included is a
+  compile error. At most eight relations per include level.
+- Raw SQL only through explicit `AssertSqlSafe`, parameters always
+  bound; a bare `&str` never executes. Never interpolate values into
+  SQL strings.
+- `to_sql()` renders Postgres-dialect placeholder SQL without a
+  database; `to_sql_for(Dialect::Sqlite)` renders SQLite dialect.
+- Errors are the typed `relora::Error` enum via `relora::Result<T>`;
+  display never leaks parameter or row values. Match variants or
+  `kind()`/`is_retryable()`, never parse message text.
+- Transactions: `db.transaction(async |tx| { ... }).await` commits
+  on `Ok`, rolls back on `Err`. Postgres adds savepoints,
+  whole-transaction retry on serialization failure/deadlock, and
+  statement timeouts. SQLite has savepoints and immediate mode, no
+  row locking.
+- Testing: no mock database exists. Use `relora-test`
+  (`TestDb` for Postgres schema isolation, `SqliteTestDb` for
+  SQLite) under `[dev-dependencies]`.
+- Deferred, do not invent: MySQL, composite keys, `NUMERIC`/`Decimal`
+  columns, multi-column `GROUP BY`, more than one join per query,
+  per-relation ordering/limits/filters, SQLite schema-drift check.
+- For a complete self-contained manual, fetch llms-full.txt below
+  instead of guessing API shapes.
+
+## Manual
+
+- [llms-full.txt](https://raw.githubusercontent.com/ademrdev/relora/main/llms-full.txt): Complete generated usage manual: install, derive attributes, CRUD, queries, relations, migrations, transactions, aggregates/joins/streaming, schema check, testing, errors, gotchas.
+
+## Guides
+
+- [Models, CRUD and queries](https://raw.githubusercontent.com/ademrdev/relora/main/docs/guides/models-and-queries.md): Install, derive attributes, connect, insert/find/update, query builder, raw SQL, errors.
+- [Relations and eager loading](https://raw.githubusercontent.com/ademrdev/relora/main/docs/guides/relations.md): Declare relations, batched include, lazy accessors, limits.
+- [Migrations and the CLI](https://raw.githubusercontent.com/ademrdev/relora/main/docs/guides/migrations.md): Paired SQL migrations, CLI commands, embedding migrations.
+- [Transactions, retry and timeouts](https://raw.githubusercontent.com/ademrdev/relora/main/docs/guides/transactions.md): Closure transactions, savepoints, retry, cancellation semantics.
+- [Aggregates, joins and streaming](https://raw.githubusercontent.com/ademrdev/relora/main/docs/guides/aggregates-joins-streaming.md): Typed aggregates, group_by/HAVING, joins, streaming fetch.
+- [Schema-drift checking](https://raw.githubusercontent.com/ademrdev/relora/main/docs/guides/schema-check.md): Schema manifest workflow and relora check exit codes.
+- [Testing with relora-test](https://raw.githubusercontent.com/ademrdev/relora/main/docs/guides/testing.md): Real-database test isolation for Postgres and SQLite.
+
+## Reference
+
+- [Backends reference](https://raw.githubusercontent.com/ademrdev/relora/main/docs/reference/backends.md): Postgres vs SQLite feature matrix and dialect differences.
+- [Limitations and type notes](https://raw.githubusercontent.com/ademrdev/relora/main/docs/reference/limitations.md): Deferred items and type-system gotchas.
+- [API reference](https://docs.rs/relora): docs.rs for the facade crate, including rustdoc guides for relations, aggregates, joins and schema check.
+- [Runnable SQLite quickstart](https://raw.githubusercontent.com/ademrdev/relora/main/crates/relora/examples/sqlite_quickstart.rs): Complete no-server example: models, insert, include query.
+
+## Optional
+
+- [Changelog](https://raw.githubusercontent.com/ademrdev/relora/main/CHANGELOG.md): Release history and breaking-change notes.
+- [Benchmarks](https://raw.githubusercontent.com/ademrdev/relora/main/BENCHMARKS.md): Methodology, tables and caveats for comparisons with Diesel and SeaORM.
+- [crates.io](https://crates.io/crates/relora): Published facade crate; sibling crates relora-core, relora-macros, relora-postgres, relora-sqlite, relora-migrate, relora-cli, relora-test version in lockstep.

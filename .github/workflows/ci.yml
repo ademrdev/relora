@@ -148,5 +148,7 @@ jobs:
           tool: just@1.51.0
       - name: Documentation checks
         run: just check-docs
+      - name: llms-full.txt drift check
+        run: just check-llms
       - name: Architecture checks
         run: just check-architecture
