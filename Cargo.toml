@@ -35,6 +35,10 @@ relora-sqlite = { version = "0.1.1", path = "crates/relora-sqlite" }
 futures-core = "0.3"
 jiff = { version = "1", default-features = false, features = ["std"] }
 proc-macro2 = "1"
+# Dev-only property-based tests (spec 0001 PR 7). `std` only:
+# no `fork`/`timeout` process isolation and no `bit-set`, so the
+# dev tree stays small; the properties are pure and fast.
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 quote = "1"
 serde_json = "1"
 sha2 = "0.11"
