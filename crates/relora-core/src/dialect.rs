@@ -134,7 +134,7 @@ impl Dialect {
     ///
     /// Returns [`Error::Decode`] when the stored value cannot be
     /// the column's type (wrong storage class, out-of-range
-    /// integer, unparseable timestamp/uuid/json text, or an array
+    /// integer, unparsable timestamp/uuid/json text, or an array
     /// column, which SQLite does not support).
     pub fn coerce_decoded(self, column: &ColumnMeta, value: Value) -> Result<Value> {
         self.coerce_for_type(column.ty, column.name, value)

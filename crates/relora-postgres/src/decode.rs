@@ -11,7 +11,7 @@
 //! produce [`Error::Decode`] naming the type, never the value.
 //! Driver decode failures keep their detail only when it is
 //! one of Relora's own static, value-free temporal messages
-//! (infinity, out of range, `24:00:00`, unparseable text), so
+//! (infinity, out of range, `24:00:00`, unparsable text), so
 //! `cannot decode column at: cannot decode TIMESTAMPTZ value:
 //! Postgres TIMESTAMPTZ infinity has no jiff::Timestamp
 //! representation` stays diagnosable without ever echoing a
