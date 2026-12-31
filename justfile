@@ -1,5 +1,6 @@
-# Task runner recipes mirroring CI (.github/workflows/ci.yml) exactly:
-# every CI gate is one of these recipes, so local and CI cannot drift.
+# Task runner recipes mirroring CI exactly (.github/workflows/ci.yml,
+# plus check-benches for the weekly benchmarks.yml): every CI gate is
+# one of these recipes, so local and CI cannot drift.
 # Run `just` (or `just --list`) to see everything; `just check` is the
 # full gate. See docs/guides/development.md for prerequisites.
 #
@@ -75,9 +76,11 @@ deny:
 audit:
     cargo audit
 
-# Unused dependencies in the workspace crates (benches/ excluded).
+# Unused dependencies in the workspace crates and benches/ (the
+# diesel bench apps ignore feature-only libsqlite3-sys in their
+# manifests; see BENCHMARKS.md).
 machete:
-    cargo machete crates
+    cargo machete crates benches
 
 # Spell check (config: _typos.toml, kept minimal).
 typos:
@@ -98,6 +101,38 @@ check-llms:
 # Architecture gate: dependency allowlist, feature wiring, 500-line limit.
 check-architecture:
     python3 scripts/check-architecture.py
+
+# Compile-check every bench crate (weekly/on-demand CI, not `just check`).
+# benches/ is outside the workspace: nine detached binary crates with
+# their own lockfiles and no bench targets, so `cargo check --locked`
+# is the compile gate (the `cargo bench --no-run` equivalent here).
+# Checks all nine even if one fails, then exits non-zero listing the
+# failures. No database needed: no sqlx query macros, and Diesel's
+# SQLite apps bundle libsqlite3. This never runs the benchmarks.
+check-benches:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    failed=()
+    for manifest in \
+        benches/runtime/Cargo.toml \
+        benches/compile-time/relora-10/Cargo.toml \
+        benches/compile-time/relora-50/Cargo.toml \
+        benches/compile-time/seaorm-10/Cargo.toml \
+        benches/compile-time/seaorm-50/Cargo.toml \
+        benches/compile-time/seaorm-classic-10/Cargo.toml \
+        benches/compile-time/seaorm-classic-50/Cargo.toml \
+        benches/compile-time/diesel-10/Cargo.toml \
+        benches/compile-time/diesel-50/Cargo.toml; do
+        echo "==> cargo check --locked --manifest-path $manifest"
+        if ! cargo check --locked --all-targets --manifest-path "$manifest"; then
+            failed+=("$manifest")
+        fi
+    done
+    if [ "${#failed[@]}" -ne 0 ]; then
+        echo "check-benches: FAILED: ${failed[*]}" >&2
+        exit 1
+    fi
+    echo "check-benches: all 9 bench crates compile"
 
 # Install the pinned gate tools CI uses (just itself excluded).
 install-tools:

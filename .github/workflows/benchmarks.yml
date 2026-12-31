@@ -1,0 +1,65 @@
+name: Benchmarks (compile check)
+
+# benches/ sits outside the workspace (evidence, not product), so the
+# PR/push CI in ci.yml never builds it and it could rot silently
+# against Relora API or dependency drift. This workflow compile-checks
+# every bench crate weekly and on demand instead. It deliberately
+# does NOT run the benchmarks: timings on shared runners are noise,
+# the runtime harness needs a real Postgres, and the recorded results
+# in BENCHMARKS.md are dated evidence from 2026-12-21, not something
+# CI refreshes. Not a required check; a red run here means "fix the
+# benches or retire them", not "block the product".
+#
+# Wednesday 05:23 UTC avoids the Monday 06:00 UTC weekly runs of
+# ci.yml and codeql.yml.
+on:
+  schedule:
+    - cron: "23 5 * * 3"
+  workflow_dispatch:
+
+# Least privilege: this job only reads the repository.
+permissions:
+  contents: read
+
+concurrency:
+  # Manual dispatches on the same ref supersede each other; scheduled
+  # runs get a unique group (run_id) and are never cancelled, since
+  # their result is the weekly record.
+  group: benchmarks-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'dispatch' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  compile-check:
+    name: benchmarks compile (cargo check --locked)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master (2026-12-10)
+        with:
+          toolchain: 1.100.1
+      - name: Install just
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with:
+          tool: just@1.51.0
+      # No database service: compile-checking needs none. The bench
+      # crates use no sqlx query macros (no compile-time DATABASE_URL
+      # or offline data); the runtime harness reads DATABASE_URL only
+      # when actually run. Diesel's SQLite apps bundle libsqlite3
+      # (libsqlite3-sys "bundled"), so no system SQLite package is
+      # needed either.
+      #
+      # benches/ is deliberately outside the cargo-deny and
+      # cargo-audit gates, which cover the shipped workspace
+      # (crates/ + root Cargo.lock): the bench crates pin competitor
+      # libraries (Diesel, SeaORM, diesel-async) as comparison
+      # evidence, not product dependencies. cargo-machete does cover
+      # benches/ (just machete, in ci.yml's gates job) with one
+      # documented ignore for feature-only libsqlite3-sys. Supply-
+      # chain risk here is bounded by exact version pins, committed
+      # lockfiles and --locked; see BENCHMARKS.md.
+      - name: Compile-check every bench crate
+        run: just check-benches
