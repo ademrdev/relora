@@ -64,6 +64,11 @@ A runnable version lives in
 [`crates/relora/examples/sqlite_quickstart.rs`](crates/relora/examples/sqlite_quickstart.rs):
 `cargo run -p relora --features sqlite --example sqlite_quickstart`
 
+The tables below are created inline with raw DDL **for demo purposes
+only**, so the example runs with no setup. Real projects create
+tables with paired migration files — see
+[Migrations and the CLI](docs/guides/migrations.md).
+
 ```rust
 use relora::{AssertSqlSafe, Model};
 
@@ -90,6 +95,8 @@ pub struct Post {
 #[tokio::main]
 async fn main() -> relora::Result<()> {
     let db = relora::sqlite::Database::in_memory().await?;
+    // Demo-only DDL so this snippet runs standalone; real projects
+    // use paired migrations, never inline CREATE TABLE.
     db.raw_execute(AssertSqlSafe(
         "CREATE TABLE users (id INTEGER PRIMARY KEY, \
          email TEXT NOT NULL UNIQUE, age INTEGER NOT NULL)"), vec![]).await?;
@@ -120,8 +127,10 @@ async fn main() -> relora::Result<()> {
 }
 ```
 
-In a real project you would create tables with migrations instead of
-raw DDL; raw SQL always requires an explicit `AssertSqlSafe`.
+That inline DDL is the demo shortcut, not the workflow: in a real
+project tables come from
+[paired migrations](docs/guides/migrations.md), and raw SQL always
+requires an explicit `AssertSqlSafe`.
 
 ## Quickstart (Postgres)
 

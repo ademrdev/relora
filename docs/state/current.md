@@ -33,7 +33,6 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
   (2026-12-31): boundaries, documentation enforcement, panic-freedom
   and tests already meet the standard; organisation does not. The
   remediation programme is spec 0001.
-
 - Spec 0001 PR 3 merged 2026-12-31 as #9 (`0ff30ce`):
   `[workspace.dependencies]` single source of truth, empty
   `Cargo.lock` diff.
@@ -52,21 +51,25 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
   property-based tests (cursor, value, schema diff, markers)
   with `proptest` 1.12 as a dev-only dependency of
   `relora-core` and `relora-migrate`. No production changes.
+- Spec 0001 PR 8 merged 2026-12-31 as #14 (`7b2a3c2`):
+  benchmarks kept and compile-checked in CI weekly + on demand
+  (`.github/workflows/benchmarks.yml`, `just check-benches`),
+  not archived. **Spec 0001 programme complete: PRs 1–8 all
+  merged.**
+- Follow-up docs PR (2026-12-31, Ade's decisions): README
+  quickstart DDL framed as demo-only; `llms.txt` links pinned
+  to the release tag, enforced by `check-docs`.
 
 ## In progress
 
-- Spec 0001 PR 8 (final PR of the programme): benchmarks kept
-  and compile-checked in CI weekly + on demand
-  (`.github/workflows/benchmarks.yml`, `just check-benches`),
-  not archived. Open for review at time of writing; once it
-  merges, all eight spec 0001 tasks are done.
+- Nothing. The template-standard programme is complete.
 
 ## Next
 
-- Ade's review of PRs 5–8 (merged on green CI + independent
-  review; Ade had not reviewed PRs 1–4), then the release
-  decision for the accumulated Unreleased changes. Nothing is
-  tagged or published until Ade decides.
+- Ade's review of the merged programme (PRs 1–4 merged before
+  his review; PRs 5–8 merged on green CI + independent review),
+  then the release decision for the accumulated Unreleased
+  changes. Nothing is tagged or published until Ade decides.
 
 ## Known gaps / traps
 
@@ -78,6 +81,9 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
   `relation_load/tests.rs` 519) and are excluded by design.
 - `llms-full.txt` is generated: edit guides/`llms.txt`, then
   `just gen-llms`; never hand-edit the generated file.
+  `llms.txt` links pin `v<workspace-version>` (never `main`);
+  bump pins with the version at release. The v0.1.1 tag
+  predates `llms.txt`, so pins resolve from the next tag.
 - `benches/` (~10,500 lines) sits outside the workspace; it is
   compile-checked weekly/on demand (`just check-benches`), never
   run in CI, and its numbers are dated 2026-12-21 evidence (see

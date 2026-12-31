@@ -28,9 +28,14 @@ task; rewrite `docs/state/current.md` at each handoff.
       the limit in CI (merged as #12, `b5483fc`)
 - [x] PR 7 — Property-based tests (cursor, value, schema diff,
       markers) (merged as #13, `d004ae9`)
-- [ ] PR 8 — Benchmarks CI-checked weekly, or archived as research
-      (in progress, branch `ci/benchmarks-checked`; decision:
-      keep and compile-check weekly + on demand, not archive)
+- [x] PR 8 — Benchmarks CI-checked weekly, or archived as research
+      (merged as #14, `7b2a3c2`; decision: keep and compile-check
+      weekly + on demand, not archive)
+- [x] Follow-up docs PR — README quickstart demo-DDL framing +
+      `llms.txt` version-pinned links with version-matching
+      instruction and `check-docs` gate (Ade's decisions,
+      2026-12-31). Programme complete; next is Ade's review and
+      the release decision.
 
 ## Decisions pending
 

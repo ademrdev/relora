@@ -58,6 +58,23 @@ LINE_BUDGETS = {
 CRATE_README_MAX_LINES = 80
 
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+
+
+def workspace_version() -> str | None:
+    """`[workspace.package] version` from the root Cargo.toml."""
+    cargo = ROOT / "Cargo.toml"
+    if not cargo.exists():
+        return None
+    in_package = False
+    for line in cargo.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_package = stripped == "[workspace.package]"
+        elif in_package:
+            match = re.match(r'version\s*=\s*"([^"]+)"', stripped)
+            if match:
+                return match.group(1)
+    return None
 FENCE_RE = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
 
 
@@ -242,7 +259,11 @@ def main() -> int:
 
     # llms.txt format sanity (llmstxt.org): H1, blockquote summary,
     # H2 sections whose entries are described links; local raw-GitHub
-    # links into this repo must resolve to real files.
+    # links into this repo must resolve to real files. Links are
+    # pinned to the release tag v<workspace-version> (never main), so
+    # an AI assistant reading a version's llms.txt gets that version's
+    # guides; the docs.rs link is versioned for the same reason. The
+    # release runbook bumps the pins with the version.
     llms = ROOT / "llms.txt"
     if not llms.exists():
         errors.append("llms.txt: missing")
@@ -253,9 +274,31 @@ def main() -> int:
         if not any(line.startswith("> ") for line in lines[:10]):
             errors.append("llms.txt: missing blockquote summary near top")
         in_section = False
+        version = workspace_version()
+        if version is None:
+            errors.append(
+                "llms.txt: cannot read [workspace.package] version "
+                "from Cargo.toml to verify link pins"
+            )
+            version = ""
         raw_prefix = (
-            "https://raw.githubusercontent.com/ademrdev/relora/main/"
+            f"https://raw.githubusercontent.com/ademrdev/relora/v{version}/"
         )
+        raw_any = "https://raw.githubusercontent.com/ademrdev/relora/"
+        docs_rs = f"https://docs.rs/relora/{version}/"
+        for target in LINK_RE.findall("\n".join(lines)):
+            if target.startswith(raw_any) and not target.startswith(raw_prefix):
+                errors.append(
+                    f"llms.txt: raw link not pinned to v{version}: {target}"
+                )
+            if target.startswith("https://docs.rs/relora") and not (
+                target.startswith(docs_rs)
+                or target == f"https://docs.rs/relora/{version}"
+            ):
+                errors.append(
+                    f"llms.txt: docs.rs link not versioned to "
+                    f"{version}: {target}"
+                )
         for line in lines:
             if line.startswith("## "):
                 in_section = True

@@ -1,5 +1,19 @@
 # Relora
 
+> **Version matching — read first.** This copy describes Relora
+> v0.1.1. Before writing code, check the user's `Cargo.lock` (or
+> `Cargo.toml`) for their Relora version and fetch the `llms.txt`
+> from the matching release tag:
+> `https://raw.githubusercontent.com/ademrdev/relora/v<version>/llms.txt`
+> — for example `.../relora/v0.2.0/llms.txt` for Relora 0.2.0. Only
+> use the `main` branch copy if the user is on an unreleased
+> revision. Note: `llms.txt` was added after v0.1.1 was tagged, so
+> the v0.1.1 tag itself does not contain it; if the user's version
+> is 0.1.1, use this copy's facts (they describe 0.1.1 exactly) and
+> fetch `llms-full.txt` from `main` if a pinned link 404s. From the
+> next release onward, every tag carries its own version-matched
+> `llms.txt`.
+
 > Relora is an async-first Rust ORM for Postgres and SQLite: plain
 > structs with `#[derive(Model)]`, a typed query builder as the
 > foundation, Active Record convenience for simple CRUD, explicit
@@ -59,27 +73,27 @@ Key facts — do not hallucinate beyond these:
 
 ## Manual
 
-- [llms-full.txt](https://raw.githubusercontent.com/ademrdev/relora/main/llms-full.txt): Complete generated usage manual: install, derive attributes, CRUD, queries, relations, migrations, transactions, aggregates/joins/streaming, schema check, testing, errors, gotchas.
+- [llms-full.txt](https://raw.githubusercontent.com/ademrdev/relora/v0.1.1/llms-full.txt): Complete generated usage manual: install, derive attributes, CRUD, queries, relations, migrations, transactions, aggregates/joins/streaming, schema check, testing, errors, gotchas.
 
 ## Guides
 
-- [Models, CRUD and queries](https://raw.githubusercontent.com/ademrdev/relora/main/docs/guides/models-and-queries.md): Install, derive attributes, connect, insert/find/update, query builder, raw SQL, errors.
-- [Relations and eager loading](https://raw.githubusercontent.com/ademrdev/relora/main/docs/guides/relations.md): Declare relations, batched include, lazy accessors, limits.
-- [Migrations and the CLI](https://raw.githubusercontent.com/ademrdev/relora/main/docs/guides/migrations.md): Paired SQL migrations, CLI commands, embedding migrations.
-- [Transactions, retry and timeouts](https://raw.githubusercontent.com/ademrdev/relora/main/docs/guides/transactions.md): Closure transactions, savepoints, retry, cancellation semantics.
-- [Aggregates, joins and streaming](https://raw.githubusercontent.com/ademrdev/relora/main/docs/guides/aggregates-joins-streaming.md): Typed aggregates, group_by/HAVING, joins, streaming fetch.
-- [Schema-drift checking](https://raw.githubusercontent.com/ademrdev/relora/main/docs/guides/schema-check.md): Schema manifest workflow and relora check exit codes.
-- [Testing with relora-test](https://raw.githubusercontent.com/ademrdev/relora/main/docs/guides/testing.md): Real-database test isolation for Postgres and SQLite.
+- [Models, CRUD and queries](https://raw.githubusercontent.com/ademrdev/relora/v0.1.1/docs/guides/models-and-queries.md): Install, derive attributes, connect, insert/find/update, query builder, raw SQL, errors.
+- [Relations and eager loading](https://raw.githubusercontent.com/ademrdev/relora/v0.1.1/docs/guides/relations.md): Declare relations, batched include, lazy accessors, limits.
+- [Migrations and the CLI](https://raw.githubusercontent.com/ademrdev/relora/v0.1.1/docs/guides/migrations.md): Paired SQL migrations, CLI commands, embedding migrations.
+- [Transactions, retry and timeouts](https://raw.githubusercontent.com/ademrdev/relora/v0.1.1/docs/guides/transactions.md): Closure transactions, savepoints, retry, cancellation semantics.
+- [Aggregates, joins and streaming](https://raw.githubusercontent.com/ademrdev/relora/v0.1.1/docs/guides/aggregates-joins-streaming.md): Typed aggregates, group_by/HAVING, joins, streaming fetch.
+- [Schema-drift checking](https://raw.githubusercontent.com/ademrdev/relora/v0.1.1/docs/guides/schema-check.md): Schema manifest workflow and relora check exit codes.
+- [Testing with relora-test](https://raw.githubusercontent.com/ademrdev/relora/v0.1.1/docs/guides/testing.md): Real-database test isolation for Postgres and SQLite.
 
 ## Reference
 
-- [Backends reference](https://raw.githubusercontent.com/ademrdev/relora/main/docs/reference/backends.md): Postgres vs SQLite feature matrix and dialect differences.
-- [Limitations and type notes](https://raw.githubusercontent.com/ademrdev/relora/main/docs/reference/limitations.md): Deferred items and type-system gotchas.
-- [API reference](https://docs.rs/relora): docs.rs for the facade crate, including rustdoc guides for relations, aggregates, joins and schema check.
-- [Runnable SQLite quickstart](https://raw.githubusercontent.com/ademrdev/relora/main/crates/relora/examples/sqlite_quickstart.rs): Complete no-server example: models, insert, include query.
+- [Backends reference](https://raw.githubusercontent.com/ademrdev/relora/v0.1.1/docs/reference/backends.md): Postgres vs SQLite feature matrix and dialect differences.
+- [Limitations and type notes](https://raw.githubusercontent.com/ademrdev/relora/v0.1.1/docs/reference/limitations.md): Deferred items and type-system gotchas.
+- [API reference](https://docs.rs/relora/0.1.1/relora/): docs.rs for the facade crate, including rustdoc guides for relations, aggregates, joins and schema check.
+- [Runnable SQLite quickstart](https://raw.githubusercontent.com/ademrdev/relora/v0.1.1/crates/relora/examples/sqlite_quickstart.rs): Complete no-server example: models, insert, include query.
 
 ## Optional
 
-- [Changelog](https://raw.githubusercontent.com/ademrdev/relora/main/CHANGELOG.md): Release history and breaking-change notes.
-- [Benchmarks](https://raw.githubusercontent.com/ademrdev/relora/main/BENCHMARKS.md): Methodology, tables and caveats for comparisons with Diesel and SeaORM.
+- [Changelog](https://raw.githubusercontent.com/ademrdev/relora/v0.1.1/CHANGELOG.md): Release history and breaking-change notes.
+- [Benchmarks](https://raw.githubusercontent.com/ademrdev/relora/v0.1.1/BENCHMARKS.md): Methodology, tables and caveats for comparisons with Diesel and SeaORM.
 - [crates.io](https://crates.io/crates/relora): Published facade crate; sibling crates relora-core, relora-macros, relora-postgres, relora-sqlite, relora-migrate, relora-cli, relora-test version in lockstep.

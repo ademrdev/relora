@@ -2,6 +2,11 @@
 //!
 //! Run with:
 //! `cargo run -p relora --features sqlite --example sqlite_quickstart`
+//!
+//! The tables are created inline with raw DDL for demo purposes only,
+//! so the example runs with no setup. Real projects create tables
+//! with paired migration files (see `docs/guides/migrations.md`),
+//! never inline `CREATE TABLE`.
 
 use relora::{AssertSqlSafe, Model};
 
@@ -36,6 +41,8 @@ pub struct Post {
 #[tokio::main]
 async fn main() -> relora::Result<()> {
     let db = relora::sqlite::Database::in_memory().await?;
+    // Demo-only DDL so this example runs standalone; real projects
+    // use paired migrations, never inline CREATE TABLE.
     db.raw_execute(
         AssertSqlSafe(
             "CREATE TABLE users (id INTEGER PRIMARY KEY, \
