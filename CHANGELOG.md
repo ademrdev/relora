@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   identical copies, and `llms.txt`/`llms-full.txt` so AI assistants
   can use Relora from a curated index and a generated manual. No
   code or API changes.
+- Internal module split: `cursor.rs` and `markers.rs` became
+  module directories under the 500-line file limit. Pure move;
+  no code, API or behaviour changes.
 
 ## [0.1.1] - 2026-12-21
 
