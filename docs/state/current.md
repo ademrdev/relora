@@ -24,6 +24,11 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
   lockfile bumps).
 - Spec 0001 PR 1 merged 2026-12-31 as #7 (`a8fb0d6`): `AGENTS.md`,
   `docs/` with seeded ADRs 0001–0009, de-phased user-facing language.
+- Spec 0001 PR 2 merged 2026-12-31 as #8 (`fae91e9`): `justfile`
+  mirroring CI (`just check`), SHA-pinned actions, read-only
+  permissions, PR concurrency cancellation, audit/machete/typos and
+  `check-docs`/`check-architecture` gates — the two new jobs are also
+  required checks in branch protection.
 - Audit against the rust-sveltekit-starter template standard
   (2026-12-31): boundaries, documentation enforcement, panic-freedom
   and tests already meet the standard; organisation does not. The
@@ -31,14 +36,12 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
 
 ## In progress
 
-- Spec 0001 PR 2: `justfile` mirroring CI (`just check`), SHA-pinned
-  actions, read-only permissions, PR concurrency cancellation,
-  audit/machete/typos gates, `check-docs`/`check-architecture`
-  scripts. Open for review at time of writing; not merged.
+- Spec 0001 PR 3: `[workspace.dependencies]` single source of truth
+  for dependency versions; member manifests inherit. Open for review
+  at time of writing; not merged.
 
 ## Next (spec 0001, in order)
 
-3. `[workspace.dependencies]` single source of truth for versions.
 4. Human README rewrite + `llms.txt`/`llms-full.txt` + slim crate
    READMEs (today eight identical 727-line copies).
 5. Split `cursor.rs` (1,056) and `markers.rs` (1,039).
@@ -55,12 +58,12 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
   PR 4; spec material belongs in `docs/` meanwhile.
 - No `llms.txt` yet (PR 4): AI assistants using Relora fall back to
   README + docs.rs.
-- Dependency versions are declared per crate until PR 3.
 - `benches/` (~10,500 lines) sits outside the workspace and is not
   built in CI; treat its numbers as dated evidence (see BENCHMARKS.md).
 - Postgres tests skip silently without `RELORA_TEST_DATABASE_URL`
   locally; CI always provides it. A local green run without it proves
   less — say so when reporting.
 - Branch protection is strict: PRs must be up to date with `main` and
-  pass `fmt / clippy / test / doc`. Merge one at a time, rebase the
-  next; never admin-bypass.
+  pass `fmt / clippy / test / doc`, `audit / machete / typos` and
+  `docs / architecture`. Merge one at a time, rebase the next; never
+  admin-bypass.

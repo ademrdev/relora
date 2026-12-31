@@ -67,6 +67,9 @@ Notes on the less obvious gates:
   keep both.
 - `cargo machete` is scoped to `crates/`: `benches/` sits outside the
   workspace until spec 0001 PR 8 decides its fate.
+- Dependency versions live once in root `[workspace.dependencies]`;
+  member manifests inherit (`workspace = true`) and add only features
+  or `optional`. Bump a version there, never in a member manifest.
 - `check-architecture` holds an exact dependency allowlist (workspace
   and external, normal/dev/build) plus exact backend feature wiring.
   Any new dependency edge fails until added there deliberately — that

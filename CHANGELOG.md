@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cargo-audit / cargo-machete / typos / docs / architecture gates.
   Removed an unused `tracing` dependency from `relora-cli` found by
   cargo-machete. No API changes.
+- Dependency versions centralised in root `[workspace.dependencies]`;
+  member crates inherit them. No version, code or API changes.
 
 ## [0.1.1] - 2026-12-21
 

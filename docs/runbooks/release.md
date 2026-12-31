@@ -22,11 +22,11 @@ pre-1.0 semver caveat), ADR 0007 (MSRV latest stable).
 
 1. Decide the version. Pre-1.0: breaking changes bump the minor
    version; everything else bumps patch.
-2. Bump the single workspace version in root `Cargo.toml`
-   (`[workspace.package] version`) and every internal dependency
-   version that names it, until spec 0001 PR 3 centralises them.
-   Update the README status/version mentions and MSRV badge if the
-   toolchain moved.
+2. Bump the version in root `Cargo.toml` only: `[workspace.package]
+   version` plus the internal `relora-*` entries in
+   `[workspace.dependencies]` (they cannot reference the package
+   version, so both live in that one file). Update the README
+   status/version mentions and MSRV badge if the toolchain moved.
 3. Move `CHANGELOG.md` `Unreleased` entries under the new version with
    today's date; leave an empty `Unreleased` section.
 4. Run the full gates from `docs/guides/development.md`, with

@@ -13,12 +13,13 @@ task; rewrite `docs/state/current.md` at each handoff.
 
 - [x] PR 1 — `AGENTS.md` + `docs/` skeleton + seeded ADRs 0001–0009 +
       de-phased user-facing language (merged as #7, `a8fb0d6`)
-- [ ] PR 2 — `justfile` mirroring CI + CI hardening (SHA-pinned
+- [x] PR 2 — `justfile` mirroring CI + CI hardening (SHA-pinned
       actions, read-only permissions, concurrency cancellation,
       audit/machete/typos, `check-docs`, `check-architecture`;
-      in progress, branch `ci/justfile-and-hardening`)
+      merged as #8, `fae91e9`; new jobs added to required checks)
 - [ ] PR 3 — `[workspace.dependencies]` single source of truth;
-      lockfile unchanged
+      lockfile unchanged (in progress, branch
+      `build/workspace-dependencies`)
 - [ ] PR 4 — Human README rewrite + `llms.txt`/`llms-full.txt`
       (generated, drift-checked, compile-tested snippets) + slim
       crate READMEs

@@ -19,25 +19,19 @@ all-features = true
 workspace = true
 
 [dependencies]
-jiff = { version = "1", default-features = false, features = ["std"] }
-relora-core = { version = "0.1.1", path = "../relora-core" }
-serde_json = "1"
-sqlx = { version = "0.9", default-features = false, features = [
-    "runtime-tokio",
-    "sqlite-bundled",
-] }
+jiff.workspace = true
+relora-core.workspace = true
+serde_json.workspace = true
+sqlx = { workspace = true, features = ["sqlite-bundled"] }
 # rt+macros: the streaming producer task (spawn/select!); sync: tx mutex + stream channel.
-tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
-tracing = "0.1"
-uuid = { version = "1", features = ["std"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 # Direct pool access for poisoned-idle-connection tests.
-sqlx = { version = "0.9", default-features = false, features = [
-    "runtime-tokio",
-    "sqlite-bundled",
-] }
-relora-macros = { version = "0.1.1", path = "../relora-macros" }
-serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-uuid = { version = "1", features = ["std"] }
+sqlx = { workspace = true, features = ["sqlite-bundled"] }
+relora-macros.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+uuid.workspace = true

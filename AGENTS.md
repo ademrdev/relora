@@ -42,6 +42,11 @@ no plan/spec material in the README, no user tutorial in `docs/`.
   `rust-toolchain.toml`. All crates version and publish in lockstep
   (ADR 0006); breaking changes pre-1.0 land in minor releases and are
   called out in `CHANGELOG.md`.
+- Dependency versions are declared once in root `[workspace.dependencies]`
+  (internal and external, shared or single-crate); member manifests
+  inherit with `workspace = true` and add only features/`optional`.
+  A new dependency is still ask-first, and a new dependency edge must
+  be added to the `check-architecture` allowlist deliberately.
 - Never commit secrets. Never weaken a check or rule to make it pass;
   if a rule does not fit, change it here in the open, with the reason.
 
