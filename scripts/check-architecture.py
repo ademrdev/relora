@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Architecture checks: crate dependency allowlist + feature wiring.
+"""Architecture checks: crate dependency allowlist, feature wiring,
+and the 500-line production file limit.
 
 Stdlib only, plus `cargo metadata --no-deps` for the actual graph.
 Exit 1 with every violation listed, exit 0 when clean.
@@ -22,8 +23,15 @@ docs/reference/architecture.md):
   checked exactly too, so a backend cannot become unconditional by
   accident.
 
-The 500-line file limit is NOT checked here yet; it lands as a ratchet
-in spec 0001 PR 6, after the oversized files are split (PRs 5-6).
+The 500-line limit (AGENTS.md rule 3) is checked mechanically here
+since spec 0001 PR 6 split the last oversized files: every `.rs`
+file under `crates/*/src/**` must be at most 500 lines total,
+including any inline tests. Excluded, exactly: purely-test files
+(named `tests.rs`, or under a `tests/` directory) and generated
+code (a file whose first five lines carry an `@generated` marker;
+none exist today — the marker is the deliberate, greppable opt-out
+if generated code ever lands in `src/`). `relora-test` counts as
+production: it ships. Split by domain; never compress code to fit.
 """
 
 from __future__ import annotations
@@ -154,6 +162,32 @@ NAMED_RULES = [
 ]
 
 
+MAX_LINES = 500
+
+
+def check_line_limit(errors: list[str]) -> int:
+    """500-line gate (see module docstring for the exclusion rule).
+
+    Returns how many production files were checked.
+    """
+    checked = 0
+    for path in sorted(ROOT.glob("crates/*/src/**/*.rs")):
+        rel = path.relative_to(ROOT)
+        if path.name == "tests.rs" or "tests" in rel.parts:
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        if any("@generated" in line for line in lines[:5]):
+            continue
+        checked += 1
+        if len(lines) > MAX_LINES:
+            errors.append(
+                f"{rel}: {len(lines)} lines, over the {MAX_LINES}-line "
+                "production file limit (AGENTS.md rule 3); split it by "
+                "domain into submodules — do not compress code to fit"
+            )
+    return checked
+
+
 def load_metadata(errors: list[str]) -> dict | None:
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / "cargo")
     if not Path(cargo).exists():
@@ -175,6 +209,7 @@ def load_metadata(errors: list[str]) -> dict | None:
 
 def main() -> int:
     errors: list[str] = []
+    checked_files = check_line_limit(errors)
     metadata = load_metadata(errors)
     if metadata is None:
         for error in errors:
@@ -245,7 +280,8 @@ def main() -> int:
         return 1
     print(
         f"check-architecture: ok ({len(packages)} crates, dependency "
-        "allowlist + feature wiring exact)"
+        "allowlist + feature wiring exact, "
+        f"{checked_files} production files within {MAX_LINES} lines)"
     )
     return 0
 

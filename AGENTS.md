@@ -59,10 +59,14 @@ the generated file, run `just gen-llms` after editing guides or
    trait or abstraction unless it earns its place.
 2. **YAGNI** — no speculative features, backends, config knobs or
    abstractions "for later". Deferred means deferred (see ADR 0008).
-3. **500-line limit** per production source file (tests/generated
-   excluded). Split by domain, not by layer; never compress code to stay
-   under it. Existing violations are listed in `docs/state/current.md`
-   and are being split; do not add new ones.
+3. **500-line limit** per production source file, enforced
+   mechanically by `just check-architecture` (the `docs / architecture`
+   CI job): every `.rs` under `crates/*/src/**` is at most 500 lines
+   total, inline tests included. Excluded exactly: purely-test files
+   (`tests.rs` or under a `tests/` directory) and generated code (an
+   `@generated` marker in the first five lines; none exist today).
+   `relora-test` counts as production — it ships. Split by domain, not
+   by layer; never compress code to stay under it.
 4. **Documentation** — every public API documented (`missing_docs` and
    rustdoc warnings are errors in CI); decisions recorded in
    `docs/decisions/`; comments explain why, not what.

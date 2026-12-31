@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Internal module split: `cursor.rs` and `markers.rs` became
   module directories under the 500-line file limit. Pure move;
   no code, API or behaviour changes.
+- Internal module split: the remaining thirteen production files
+  over 500 lines were split along their existing seams, and the
+  500-line limit is now enforced in CI (`check-architecture`).
+  Pure moves; no code, API or behaviour changes.
 
 ## [0.1.1] - 2026-12-21
 

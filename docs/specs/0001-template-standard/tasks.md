@@ -22,10 +22,11 @@ task; rewrite `docs/state/current.md` at each handoff.
 - [x] PR 4 — Human README rewrite + `llms.txt`/`llms-full.txt`
       (generated, drift-checked, compile-tested snippets) + slim
       crate READMEs (merged as #10, `ae73d81`)
-- [ ] PR 5 — Split `cursor.rs` (1,056) and `markers.rs` (1,039)
-      (in progress, branch `refactor/split-cursor-markers`)
+- [x] PR 5 — Split `cursor.rs` (1,056) and `markers.rs` (1,039)
+      (merged as #11, `81c07a1`)
 - [ ] PR 6 — Split remaining thirteen files over 500 lines; enforce
-      the limit in CI
+      the limit in CI (in progress, branch
+      `refactor/split-oversized-files`)
 - [ ] PR 7 — Property-based tests (cursor, value, schema diff,
       markers)
 - [ ] PR 8 — Benchmarks CI-checked weekly, or archived as research
