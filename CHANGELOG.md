@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Repository documentation organisation: added `AGENTS.md` (contributor
+  and AI-agent rulebook) and a standardised `docs/` tree (decision
+  records, current state, specs, guides, reference, runbooks), and
+  removed internal phase language from the README, crate docs and CI.
+  No code or API changes.
+
 ## [0.1.1] - 2026-12-21
 
 ### Changed
