@@ -74,7 +74,10 @@ the generated file, run `just gen-llms` after editing guides or
    test, isolated and deterministic, happy path + boundaries + errors,
    real-database integration over mocks, every bug fix ships a
    regression test that fails before and passes after, property-based
-   tests where invariants matter.
+   tests where invariants matter. Property tests live beside the code
+   in `tests/property.rs`, state the invariant precisely, bound their
+   case count, and commit any generated `proptest-regressions/` files
+   (never gitignore them) so a found counterexample replays forever.
 6. **Observability** — tracing spans at execution boundaries with safe,
    explicit fields; errors carry diagnostic context without leaking
    data values.

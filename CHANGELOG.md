@@ -34,6 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   over 500 lines were split along their existing seams, and the
   500-line limit is now enforced in CI (`check-architecture`).
   Pure moves; no code, API or behaviour changes.
+- Property-based tests (`proptest`, dev-dependency only) for
+  cursor round-trip/ordering/tamper handling, `Value`
+  conversions, schema-diff convergence and determinism, and
+  migration-marker parsing. Tests only; no code, API or
+  behaviour changes.
 
 ## [0.1.1] - 2026-12-21
 
