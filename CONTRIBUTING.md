@@ -21,9 +21,10 @@ valuable.
 Setup, test databases and the exact gate commands live in
 [docs/guides/development.md](docs/guides/development.md). Short
 version: Rust is pinned in `rust-toolchain.toml` (MSRV policy: latest
-stable); Postgres tests need `RELORA_TEST_DATABASE_URL` pointing at a
-test-named database and skip silently without it locally (CI always
-provides it); SQLite tests need no service.
+stable); `just check` runs the full gate and mirrors CI; Postgres
+tests need `RELORA_TEST_DATABASE_URL` pointing at a test-named
+database and skip without it locally (CI always provides it); SQLite
+tests need no service.
 
 Contributors and AI agents changing Relora should also read
 [AGENTS.md](AGENTS.md) (the short rulebook) and
@@ -61,8 +62,10 @@ These are enforced in CI and review:
 - Keep PRs small and focused; one logical change per PR.
 - Conventional-commit style messages (`feat:`, `fix:`, `docs:`, …).
 - Update `CHANGELOG.md` under *Unreleased* for user-visible changes.
-- CI must be green: fmt, clippy, tests (all + no-default features),
-  Postgres/SQLite integration, rustdoc, cargo-deny.
+- CI must be green — `just check` locally is the same gate: fmt,
+  clippy, tests (all + no-default features), Postgres/SQLite
+  integration, rustdoc, cargo-deny, cargo-audit, cargo-machete,
+  typos, and the docs/architecture checks.
 - By contributing, you agree your contribution is dual-licensed under
   MIT OR Apache-2.0, matching the project license.
 

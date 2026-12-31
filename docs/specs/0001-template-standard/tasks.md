@@ -11,12 +11,12 @@ updated: 2026-12-31
 Checklist for spec 0001. Update in the same change that completes a
 task; rewrite `docs/state/current.md` at each handoff.
 
-- [ ] PR 1 — `AGENTS.md` + `docs/` skeleton + seeded ADRs 0001–0009 +
-      de-phased user-facing language (in progress, branch
-      `docs/agents-and-docs`)
+- [x] PR 1 — `AGENTS.md` + `docs/` skeleton + seeded ADRs 0001–0009 +
+      de-phased user-facing language (merged as #7, `a8fb0d6`)
 - [ ] PR 2 — `justfile` mirroring CI + CI hardening (SHA-pinned
       actions, read-only permissions, concurrency cancellation,
-      audit/machete/typos, `check-docs`, `check-architecture`)
+      audit/machete/typos, `check-docs`, `check-architecture`;
+      in progress, branch `ci/justfile-and-hardening`)
 - [ ] PR 3 — `[workspace.dependencies]` single source of truth;
       lockfile unchanged
 - [ ] PR 4 — Human README rewrite + `llms.txt`/`llms-full.txt`
@@ -31,7 +31,14 @@ task; rewrite `docs/state/current.md` at each handoff.
 
 ## Decisions pending
 
-- [ ] `cargo nextest` adoption (PR 2; only if explicit `--test`
-      invocations survive)
+- [x] `cargo nextest` adoption — evaluated in PR 2, deferred.
+      Evidence: explicit `--test` targets run unchanged
+      (`cargo nextest run -p relora-sqlite --test parity`, 10/10) and
+      the macro probe works via `--run-ignored only`; but nextest
+      does not run doctests (36 currently pass under `cargo test
+      --doc`, would need a separate step) and its process-per-test
+      model changes the Postgres connection/parallelism profile,
+      unproven against real Postgres. Revisit as its own PR with a
+      CI comparison, not inside a hardening PR.
 - [ ] `proptest` dev-dependency approval (PR 7)
 - [ ] Benchmarks keep-and-check vs archive (PR 8)
