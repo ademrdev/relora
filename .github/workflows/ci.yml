@@ -43,11 +43,11 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: Test (all features)
         run: cargo test --workspace --all-features
-      - name: Phase 2+3+4 integration tests (real Postgres)
+      - name: Postgres integration tests (real Postgres)
         # RELORA_TEST_DATABASE_URL (job env) points at the Postgres
         # service above (database relora_test); integration tests
         # skip silently without it, so fail loudly if it is missing.
-        # Covers Phase 3 relation/include and Phase 4 transaction
+        # Covers relation/include and transaction
         # retry/timeout/cancellation, aggregates, joins, schema
         # check (library + CLI), and streaming tests; the explicit
         # --test runs below fail if any of those targets is ever
@@ -58,7 +58,7 @@ jobs:
           cargo test -p relora --all-features --test postgres_include --test postgres_aggregates --test postgres_joins --test postgres_streaming
           cargo test -p relora-postgres --all-features --test transaction_polish --test transaction_timeout_cancel --test schema_check
           cargo test -p relora-cli --all-features --test check_cli
-      - name: Phase 5 SQLite tests (no service)
+      - name: SQLite tests (no service)
         # SQLite parity/migration/CLI/test-db tests run against
         # in-memory and temp-file databases; explicit targets so
         # coverage cannot silently disappear. Also verifies the
@@ -75,7 +75,7 @@ jobs:
         run: cargo doc --workspace --all-features --no-deps
 
   macro-probe:
-    name: macro compile probe (ignored by default, A3-M2)
+    name: macro compile probe (ignored by default)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

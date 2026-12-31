@@ -2,7 +2,7 @@
 //! are named, so generated SQL is parameterized by dialect instead
 //! of assuming Postgres everywhere.
 //!
-//! Audit findings that shaped this module (Phase 5.1): core SQL
+//! Audit findings that shaped this module: core SQL
 //! generation hardcoded Postgres `$n` placeholders, `ILIKE`,
 //! `NOW()`, `::DOUBLE PRECISION` / `::TEXT` / `::NUMERIC` casts,
 //! `FOR UPDATE`/`SKIP LOCKED`/`NOWAIT`, the `DEFAULT` keyword

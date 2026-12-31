@@ -1,5 +1,5 @@
 //! `migrations!` implementation: compile-time embedding of paired
-//! migration files. Kept dependency-free (std only) as in Phase 1.
+//! migration files. Kept dependency-free (std only).
 
 use std::fmt::Write as _;
 

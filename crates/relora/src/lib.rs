@@ -71,16 +71,16 @@
 //! derive; the typed query builder (filters, locking, offset
 //! and keyset pagination); Active Record CRUD with soft-delete
 //! and optimistic locking; bulk insert/upsert; the Postgres
-//! driver and `relora-test` (Phase 2); relation declarations,
+//! driver and `relora-test`; relation declarations,
 //! lazy accessors, and `include` eager loading including
-//! nested includes (Phase 3); and transaction polish
+//! nested includes; transaction polish
 //! (bounded whole-transaction retry on serialization
 //! failure/deadlock, per-transaction statement timeout),
 //! typed aggregates with `group_by`/`HAVING`, typed
 //! inner/left joins (one per query), schema-drift checking
-//! (`relora check`), and streaming fetch (`fetch_stream`)
-//! (Phase 4); and the SQLite backend with migrations and
-//! test support (Phase 5). Deferred items are listed in each guide above
+//! (`relora check`), and streaming fetch (`fetch_stream`);
+//! and the SQLite backend with migrations and
+//! test support. Deferred items are listed in each guide above
 //! and in the README. Do not use in production yet.
 //!
 //! # MSRV
