@@ -95,7 +95,7 @@ gen-llms:
 check-llms:
     python3 scripts/gen-llms.py --check
 
-# Architecture gate: exact dependency allowlist + feature wiring.
+# Architecture gate: dependency allowlist, feature wiring, 500-line limit.
 check-architecture:
     python3 scripts/check-architecture.py
 
