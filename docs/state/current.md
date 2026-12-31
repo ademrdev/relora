@@ -21,7 +21,9 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
   versioning (ADR 0006), MSRV latest stable (ADR 0007).
 - MySQL evaluated and deliberately deferred (ADR 0008).
 - Dependabot PRs #4–#6 merged 2026-12-31 (thiserror, tokio, uuid
-  lockfile bumps); no open PRs at last check.
+  lockfile bumps).
+- Spec 0001 PR 1 merged 2026-12-31 as #7 (`a8fb0d6`): `AGENTS.md`,
+  `docs/` with seeded ADRs 0001–0009, de-phased user-facing language.
 - Audit against the rust-sveltekit-starter template standard
   (2026-12-31): boundaries, documentation enforcement, panic-freedom
   and tests already meet the standard; organisation does not. The
@@ -29,15 +31,13 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
 
 ## In progress
 
-- Spec 0001 PR 1: `AGENTS.md` + `docs/` + seeded ADRs 0001–0009 +
-  de-phased user-facing language. Documentation only; no code or API
-  change. Awaiting review/merge at time of writing.
+- Spec 0001 PR 2: `justfile` mirroring CI (`just check`), SHA-pinned
+  actions, read-only permissions, PR concurrency cancellation,
+  audit/machete/typos gates, `check-docs`/`check-architecture`
+  scripts. Open for review at time of writing; not merged.
 
 ## Next (spec 0001, in order)
 
-2. `justfile` mirroring CI + CI hardening (SHA-pinned actions,
-   read-only permissions, concurrency cancellation, audit/machete/typos
-   gates, docs/architecture checks).
 3. `[workspace.dependencies]` single source of truth for versions.
 4. Human README rewrite + `llms.txt`/`llms-full.txt` + slim crate
    READMEs (today eight identical 727-line copies).

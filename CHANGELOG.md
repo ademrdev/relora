@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   records, current state, specs, guides, reference, runbooks), and
   removed internal phase language from the README, crate docs and CI.
   No code or API changes.
+- CI hardening: `justfile` mirroring CI (`just check` is the full
+  gate), actions pinned by commit SHA, read-only workflow
+  permissions, superseded pull-request runs cancelled, and new
+  cargo-audit / cargo-machete / typos / docs / architecture gates.
+  Removed an unused `tracing` dependency from `relora-cli` found by
+  cargo-machete. No API changes.
 
 ## [0.1.1] - 2026-12-21
 

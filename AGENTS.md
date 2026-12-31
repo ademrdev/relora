@@ -75,14 +75,31 @@ no plan/spec material in the README, no user tutorial in `docs/`.
 
 ## Commands (exact; from repository root)
 
+`just check` is the full gate and mirrors CI exactly; every CI job
+runs one of these recipes. Run it before claiming a change is done.
+
 ```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
-cargo test --workspace --no-default-features
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
-cargo deny check
+just check              # full gate: everything below
+just fmt                # cargo fmt --all --check
+just clippy             # clippy pedantic, -D warnings, all targets/features
+just test               # cargo test --workspace --all-features
+just test-postgres      # explicit Postgres targets; URL env required
+just test-sqlite        # explicit SQLite targets + SQLite-only facade
+just test-no-default    # cargo test --workspace --no-default-features
+just doc                # rustdoc, -D warnings
+just deny               # cargo deny --all-features check
+just audit              # cargo audit (RustSec)
+just machete            # cargo machete crates (unused dependencies)
+just typos              # spell check
+just check-docs         # frontmatter, links, index, shims, line budgets
+just check-architecture # exact dependency allowlist + feature wiring
+just macro-probe        # macro compile probe (ignored by default)
 ```
+
+The underlying commands, tool installation and gate rationale live in
+`docs/guides/development.md`. A new dependency edge fails
+`check-architecture` until it is added there deliberately — that is
+the ask-first rule made mechanical, not an obstacle to route around.
 
 Postgres tests need a real Postgres: point `RELORA_TEST_DATABASE_URL`
 at a database whose name has a `test` segment (`test`, `test_*`, `*_test`;
