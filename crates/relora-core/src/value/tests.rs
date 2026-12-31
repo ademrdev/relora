@@ -1,5 +1,7 @@
 use super::*;
 
+mod property;
+
 #[test]
 fn scalar_round_trips() {
     assert_eq!(42_i64.to_value(), Value::I64(42));

@@ -66,7 +66,8 @@ ALLOW: dict[str, dict[str, set[str]]] = {
     },
     "relora-core": {
         "normal": {"futures-core", "jiff", "serde_json", "thiserror", "uuid"},
-        "dev": {"serde_json"},
+        # proptest: dev-only property tests (spec 0001 PR 7).
+        "dev": {"proptest", "serde_json"},
         "build": set(),
     },
     "relora-macros": {
@@ -78,7 +79,8 @@ ALLOW: dict[str, dict[str, set[str]]] = {
         "normal": {
             "relora-macros", "sha2", "sqlx", "thiserror", "tokio", "tracing",
         },
-        "dev": {"tokio"},
+        # proptest: dev-only property tests (spec 0001 PR 7).
+        "dev": {"proptest", "tokio"},
         "build": set(),
     },
     "relora-postgres": {

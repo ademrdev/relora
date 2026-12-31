@@ -43,6 +43,10 @@ pub(crate) fn marker_error() -> Error {
 }
 
 #[cfg(test)]
+#[path = "tests/property.rs"]
+mod property_tests;
+
+#[cfg(test)]
 mod transaction_control_tests {
     use super::{
         find_session_pragma, find_transaction_control, has_executable_sql,

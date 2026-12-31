@@ -43,18 +43,21 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
 - Spec 0001 PR 5 merged 2026-12-31 as #11 (`81c07a1`): split
   `cursor.rs` (1,056) and `markers.rs` (1,039) into module
   directories under the 500-line limit, pure move.
+- Spec 0001 PR 6 merged 2026-12-31 as #12 (`b5483fc`): split
+  the remaining thirteen production files over 500 lines (pure
+  moves, paths preserved via re-exports) and enforce the limit
+  mechanically in `check-architecture`. The oversized list is
+  empty and the limit is a CI gate, not a convention.
 
 ## In progress
 
-- Spec 0001 PR 6: split the remaining thirteen production files
-  over 500 lines (pure moves, paths preserved via re-exports) and
-  enforce the limit mechanically in `check-architecture`. Open
-  for review at time of writing; not merged. The oversized list
-  is now empty and the limit is a CI gate, not a convention.
+- Spec 0001 PR 7: property-based tests (cursor, value, schema
+  diff, markers) with `proptest` 1.12 as a dev-only dependency
+  of `relora-core` and `relora-migrate`. Open for review at
+  time of writing; not merged. No production code changes.
 
 ## Next (spec 0001, in order)
 
-7. Property-based tests (cursor, value, schema diff, markers).
 8. Benchmarks compile-checked in CI weekly, or archived as research.
 
 ## Known gaps / traps

@@ -24,11 +24,10 @@ task; rewrite `docs/state/current.md` at each handoff.
       crate READMEs (merged as #10, `ae73d81`)
 - [x] PR 5 — Split `cursor.rs` (1,056) and `markers.rs` (1,039)
       (merged as #11, `81c07a1`)
-- [ ] PR 6 — Split remaining thirteen files over 500 lines; enforce
-      the limit in CI (in progress, branch
-      `refactor/split-oversized-files`)
+- [x] PR 6 — Split remaining thirteen files over 500 lines; enforce
+      the limit in CI (merged as #12, `b5483fc`)
 - [ ] PR 7 — Property-based tests (cursor, value, schema diff,
-      markers)
+      markers) (in progress, branch `test/property-tests`)
 - [ ] PR 8 — Benchmarks CI-checked weekly, or archived as research
 
 ## Decisions pending
@@ -42,5 +41,7 @@ task; rewrite `docs/state/current.md` at each handoff.
       model changes the Postgres connection/parallelism profile,
       unproven against real Postgres. Revisit as its own PR with a
       CI comparison, not inside a hardening PR.
-- [ ] `proptest` dev-dependency approval (PR 7)
+- [x] `proptest` dev-dependency approval (PR 7) — approved;
+      1.12, `std`-only features, dev-dependency of `relora-core`
+      and `relora-migrate` only
 - [ ] Benchmarks keep-and-check vs archive (PR 8)

@@ -2,6 +2,8 @@ use super::*;
 use crate::meta::ColumnFlags;
 use crate::value::ArrayElementType;
 
+mod property;
+
 fn manifest_column(name: &str, ty: ColumnType) -> ManifestColumn {
     ManifestColumn::new(name, ty)
 }
