@@ -43,7 +43,6 @@ relora-postgres = { version = "0.1.1", path = "../relora-postgres", optional = t
 relora-sqlite = { version = "0.1.1", path = "../relora-sqlite", optional = true }
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
-tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
