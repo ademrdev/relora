@@ -9,5 +9,6 @@ publish = false
 [workspace]
 
 [dependencies]
-# Local workspace build of Relora 0.1.0 (path dep, not crates.io).
+# Local workspace build of Relora (path dep, not crates.io); the
+# recorded results in BENCHMARKS.md are from the 0.1.0-era run.
 relora = { path = "../../../crates/relora", default-features = false, features = ["sqlite"] }

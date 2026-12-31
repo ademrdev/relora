@@ -294,7 +294,8 @@ publish = false
 [workspace]
 
 [dependencies]
-# Local workspace build of Relora 0.1.0 (path dep, not crates.io).
+# Local workspace build of Relora (path dep, not crates.io); the
+# recorded results in BENCHMARKS.md are from the 0.1.0-era run.
 relora = {{ path = "../../../crates/relora", default-features = false, features = ["sqlite"] }}
 """,
     "seaorm": """\
@@ -340,6 +341,12 @@ chrono = "=0.4.46"
 # libsqlite3.so dev symlink, and bundled matches the other two ORMs
 # (sqlx sqlite-bundled). Version range mirrors diesel 2.4.1's own.
 libsqlite3-sys = {{ version = ">=0.17.2, <0.41.0", features = ["bundled"] }}
+
+# libsqlite3-sys is a feature-only dependency (enables "bundled" on
+# Diesel's SQLite backend); no code names it, so machete cannot see
+# it used. Ignored deliberately, not an unused dependency.
+[package.metadata.cargo-machete]
+ignored = ["libsqlite3-sys"]
 """,
 }
 
