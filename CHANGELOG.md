@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cargo-machete. No API changes.
 - Dependency versions centralised in root `[workspace.dependencies]`;
   member crates inherit them. No version, code or API changes.
+- Human-first root README (depth moved to `docs/guides/` and
+  `docs/reference/`), slim crate-specific READMEs replacing eight
+  identical copies, and `llms.txt`/`llms-full.txt` so AI assistants
+  can use Relora from a curated index and a generated manual. No
+  code or API changes.
 
 ## [0.1.1] - 2026-12-21
 

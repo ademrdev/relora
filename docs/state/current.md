@@ -34,16 +34,18 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
   and tests already meet the standard; organisation does not. The
   remediation programme is spec 0001.
 
+- Spec 0001 PR 3 merged 2026-12-31 as #9 (`0ff30ce`):
+  `[workspace.dependencies]` single source of truth, empty
+  `Cargo.lock` diff.
+
 ## In progress
 
-- Spec 0001 PR 3: `[workspace.dependencies]` single source of truth
-  for dependency versions; member manifests inherit. Open for review
-  at time of writing; not merged.
+- Spec 0001 PR 4: human README rewrite + `llms.txt`/`llms-full.txt`
+  (generated from `docs/guides/`, drift-checked) + slim crate
+  READMEs. Open for review at time of writing; not merged.
 
 ## Next (spec 0001, in order)
 
-4. Human README rewrite + `llms.txt`/`llms-full.txt` + slim crate
-   READMEs (today eight identical 727-line copies).
 5. Split `cursor.rs` (1,056) and `markers.rs` (1,039).
 6. Split the remaining thirteen production files over 500 lines, then
    enforce the limit in CI.
@@ -54,10 +56,8 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
 
 - Fifteen production files exceed the 500-line rule (largest above);
   do not add new ones.
-- Root README is still spec/plan-shaped below the quickstarts until
-  PR 4; spec material belongs in `docs/` meanwhile.
-- No `llms.txt` yet (PR 4): AI assistants using Relora fall back to
-  README + docs.rs.
+- `llms-full.txt` is generated: edit guides/`llms.txt`, then
+  `just gen-llms`; never hand-edit the generated file.
 - `benches/` (~10,500 lines) sits outside the workspace and is not
   built in CI; treat its numbers as dated evidence (see BENCHMARKS.md).
 - Postgres tests skip silently without `RELORA_TEST_DATABASE_URL`

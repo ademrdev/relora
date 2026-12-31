@@ -17,12 +17,12 @@ task; rewrite `docs/state/current.md` at each handoff.
       actions, read-only permissions, concurrency cancellation,
       audit/machete/typos, `check-docs`, `check-architecture`;
       merged as #8, `fae91e9`; new jobs added to required checks)
-- [ ] PR 3 — `[workspace.dependencies]` single source of truth;
-      lockfile unchanged (in progress, branch
-      `build/workspace-dependencies`)
+- [x] PR 3 — `[workspace.dependencies]` single source of truth;
+      lockfile unchanged (merged as #9, `0ff30ce`)
 - [ ] PR 4 — Human README rewrite + `llms.txt`/`llms-full.txt`
       (generated, drift-checked, compile-tested snippets) + slim
-      crate READMEs
+      crate READMEs (in progress, branch
+      `docs/human-readme-and-llms`)
 - [ ] PR 5 — Split `cursor.rs` (1,056) and `markers.rs` (1,039)
 - [ ] PR 6 — Split remaining thirteen files over 500 lines; enforce
       the limit in CI

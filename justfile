@@ -16,7 +16,7 @@ default:
     @just --list
 
 # Full gate, mirroring CI (Postgres tests need RELORA_TEST_DATABASE_URL).
-check: fmt clippy test test-sqlite test-no-default doc deny audit machete typos check-docs check-architecture macro-probe
+check: fmt clippy test test-sqlite test-no-default doc deny audit machete typos check-docs check-llms check-architecture macro-probe
     #!/usr/bin/env bash
     set -euo pipefail
     if [ -n "${RELORA_TEST_DATABASE_URL:-}" ]; then
@@ -86,6 +86,14 @@ typos:
 # Docs gate: frontmatter, links, index, shims, line budgets.
 check-docs:
     python3 scripts/check-docs.py
+
+# Regenerate llms-full.txt from llms.txt + guides (never hand-edit it).
+gen-llms:
+    python3 scripts/gen-llms.py
+
+# llms-full.txt drift gate: committed file must match its sources.
+check-llms:
+    python3 scripts/gen-llms.py --check
 
 # Architecture gate: exact dependency allowlist + feature wiring.
 check-architecture:
