@@ -27,12 +27,12 @@ postgres = ["sqlx/postgres", "sqlx/tls-rustls-ring-webpki"]
 sqlite = ["sqlx/sqlite-bundled"]
 
 [dependencies]
-relora-macros = { version = "0.1.1", path = "../relora-macros" }
-sha2 = "0.11"
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio"] }
-thiserror = "2"
-tokio = { version = "1", features = ["time"] }
-tracing = "0.1"
+relora-macros.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
+tracing.workspace = true
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

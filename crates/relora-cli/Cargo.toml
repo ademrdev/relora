@@ -37,18 +37,18 @@ name = "relora"
 path = "src/main.rs"
 
 [dependencies]
-relora-core = { version = "0.1.1", path = "../relora-core" }
-relora-migrate = { version = "0.1.1", path = "../relora-migrate", default-features = false }
-relora-postgres = { version = "0.1.1", path = "../relora-postgres", optional = true }
-relora-sqlite = { version = "0.1.1", path = "../relora-sqlite", optional = true }
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio"] }
-tokio = { version = "1", features = ["rt-multi-thread"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+relora-core.workspace = true
+relora-migrate = { workspace = true, default-features = false }
+relora-postgres = { workspace = true, optional = true }
+relora-sqlite = { workspace = true, optional = true }
+sqlx.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
 # No relora-core/relora-postgres here: the gated check_cli
 # test uses the normal dependencies (relora-postgres via
 # the postgres feature), so a SQLite-only build's dev
 # graph pulls no Postgres driver either (audit2 low).
-serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
