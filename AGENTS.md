@@ -12,7 +12,10 @@ that uses Relora. Keep each surface in its lane: no plan/spec
 material in the README (≤320 lines, enforced), user guides in
 `docs/guides/` are the source for `llms-full.txt` — never hand-edit
 the generated file, run `just gen-llms` after editing guides or
-`llms.txt` key facts.
+`llms.txt` key facts. `llms.txt` links pin the release tag
+(`v<workspace-version>`, never `main`; enforced by `check-docs`) so
+each version's manual describes that version — bump the pins with
+the version at release (see `docs/runbooks/release.md`).
 
 ## Read first (in order; stop when you have enough)
 

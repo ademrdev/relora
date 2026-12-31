@@ -44,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--locked`) so they cannot rot silently; benchmark results in
   `BENCHMARKS.md` remain the dated 2026-12-21 evidence and were
   not re-run. No code or API changes.
+- README quickstart now frames its inline table creation
+  explicitly as demo-only DDL (real projects use paired
+  migrations), and `llms.txt` links are pinned to the release tag
+  with a version-matching instruction for AI assistants, enforced
+  by the docs gate, so a version's manual cannot silently describe
+  a newer API. No code or API changes.
 
 ## [0.1.1] - 2026-12-21
 

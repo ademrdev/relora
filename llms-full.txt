@@ -11,6 +11,20 @@
 
 ## Key facts
 
+> **Version matching — read first.** This copy describes Relora
+> v0.1.1. Before writing code, check the user's `Cargo.lock` (or
+> `Cargo.toml`) for their Relora version and fetch the `llms.txt`
+> from the matching release tag:
+> `https://raw.githubusercontent.com/ademrdev/relora/v<version>/llms.txt`
+> — for example `.../relora/v0.2.0/llms.txt` for Relora 0.2.0. Only
+> use the `main` branch copy if the user is on an unreleased
+> revision. Note: `llms.txt` was added after v0.1.1 was tagged, so
+> the v0.1.1 tag itself does not contain it; if the user's version
+> is 0.1.1, use this copy's facts (they describe 0.1.1 exactly) and
+> fetch `llms-full.txt` from `main` if a pinned link 404s. From the
+> next release onward, every tag carries its own version-matched
+> `llms.txt`.
+
 > Relora is an async-first Rust ORM for Postgres and SQLite: plain
 > structs with `#[derive(Model)]`, a typed query builder as the
 > foundation, Active Record convenience for simple CRUD, explicit

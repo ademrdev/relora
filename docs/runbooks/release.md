@@ -27,6 +27,14 @@ pre-1.0 semver caveat), ADR 0007 (MSRV latest stable).
    `[workspace.dependencies]` (they cannot reference the package
    version, so both live in that one file). Update the README
    status/version mentions and MSRV badge if the toolchain moved.
+   In the same change, bump `llms.txt`: its version-matching
+   instruction, version strings, raw-GitHub link pins
+   (`.../relora/vX.Y.Z/...`, never `main`) and the versioned docs.rs
+   link must all move to the new version together — `check-docs`
+   fails if the pins do not match `[workspace.package] version`.
+   Then run `just gen-llms` so `llms-full.txt` carries the new key
+   facts. Each release tag must contain the `llms.txt` describing
+   that release.
 3. Move `CHANGELOG.md` `Unreleased` entries under the new version with
    today's date; leave an empty `Unreleased` section.
 4. Run the full gates from `docs/guides/development.md`, with
