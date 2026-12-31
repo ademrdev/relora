@@ -59,7 +59,7 @@ jobs:
       # evidence, not product dependencies. cargo-machete does cover
       # benches/ (just machete, in ci.yml's gates job) with one
       # documented ignore for feature-only libsqlite3-sys. Supply-
-      # chain risk here is bounded by exact version pins, committed
-      # lockfiles and --locked; see BENCHMARKS.md.
+      # chain risk here is bounded by mostly exact-pinned manifests,
+      # committed lockfiles and --locked; see BENCHMARKS.md.
       - name: Compile-check every bench crate
         run: just check-benches

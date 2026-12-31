@@ -10,6 +10,7 @@ Diesel (plus raw sqlx as a runtime floor), run on 2026-12-21.
 > that the benchmark code still compiles: a weekly compile check
 > (see "Reproducing") guards against API/dependency drift, but it
 > produces no timings.
+
 Note the Diesel split: compile time is synchronous Diesel;
 runtime is diesel-async (via tokio-postgres), so runtime numbers
 say nothing about synchronous Diesel's latency.
@@ -619,11 +620,14 @@ which cover the shipped workspace (`crates/` and the root
 SeaORM, diesel-async) as comparison evidence, not product
 dependencies, so their licences/advisories are not Relora's
 shipping policy. Their supply-chain risk is bounded instead by
-exact version pins in each manifest, committed lockfiles, and
-`--locked` in the compile check. If a
-bench dependency ever needs to change, that is a deliberate
-re-pin plus a re-run of the affected benchmark, not a silent
-update — the recorded numbers belong to the pinned versions.
+mostly exact-pinned manifests (a few requirements stay loose, e.g.
+`tokio = "1"` and `serde_json = "1"` in the runtime harness, and
+the `libsqlite3-sys` range in the Diesel apps), committed
+lockfiles, and `--locked` in the compile check, which together
+bound resolution to the recorded versions. If a bench dependency
+ever needs to change, that is a deliberate re-pin plus a re-run
+of the affected benchmark, not a silent update — the recorded
+numbers belong to the pinned versions.
 
 ### Running the benchmarks
 
