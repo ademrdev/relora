@@ -1,0 +1,10 @@
+# typos configuration. Keep minimal: only legitimate non-words that
+# appear in the tree, each with its reason. Real misspellings get
+# fixed in the text, not allowlisted here.
+[default.extend-words]
+# Commit hash ba87c4b cited throughout BENCHMARKS.md and
+# benches/compile-time/results/compile-time.md.
+ba = "ba"
+# Truncated byte-string inputs ("", "f", "fo", "foo", ...) in the
+# cursor tests, crates/relora-core/src/cursor.rs.
+fo = "fo"
