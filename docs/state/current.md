@@ -62,15 +62,16 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
 
 ## In progress
 
-- Release 0.1.2 prepared (2026-12-31): Ade reviewed the merged
-  programme and approved preparing the release. Version bumped,
-  changelog cut, `llms.txt` pins moved to `v0.1.2`. Awaiting
-  Ade's final go to tag `v0.1.2` and publish (runbook steps 6–8).
+- Release 0.1.2 prepared (2026-12-31): Ade reviewed the programme,
+  approved the release; changelog cut, `llms.txt` pins at `v0.1.2`.
+- Publishing automated (2026-12-31): Ade approved tag + publish;
+  no local crates.io token, so `release.yml` publishes via
+  Trusted Publishing (OIDC) on `v*` tags, idempotently. Trusted
+  publisher must be configured per crate before tagging.
 
 ## Next
 
-- On Ade's go: tag `v0.1.2` on the release merge commit, publish
-  the eight crates in runbook order, verify docs.rs/crates.io.
+- Once configured: tag `v0.1.2`, watch publish, verify docs.rs.
 
 ## Known gaps / traps
 

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Release automation: pushing a `v*` tag now publishes all eight
+  crates via crates.io Trusted Publishing (OIDC) from
+  `.github/workflows/release.yml`, in dependency order and
+  idempotently (already-published versions are skipped on re-run).
+  No long-lived crates.io token is stored anywhere. Repository
+  infrastructure only; no API or behaviour changes.
+
 ## [0.1.2] - 2026-12-31
 
 Housekeeping release: documentation, CI, internal refactors and
