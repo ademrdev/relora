@@ -48,17 +48,25 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
   moves, paths preserved via re-exports) and enforce the limit
   mechanically in `check-architecture`. The oversized list is
   empty and the limit is a CI gate, not a convention.
+- Spec 0001 PR 7 merged 2026-12-31 as #13 (`d004ae9`):
+  property-based tests (cursor, value, schema diff, markers)
+  with `proptest` 1.12 as a dev-only dependency of
+  `relora-core` and `relora-migrate`. No production changes.
 
 ## In progress
 
-- Spec 0001 PR 7: property-based tests (cursor, value, schema
-  diff, markers) with `proptest` 1.12 as a dev-only dependency
-  of `relora-core` and `relora-migrate`. Open for review at
-  time of writing; not merged. No production code changes.
+- Spec 0001 PR 8 (final PR of the programme): benchmarks kept
+  and compile-checked in CI weekly + on demand
+  (`.github/workflows/benchmarks.yml`, `just check-benches`),
+  not archived. Open for review at time of writing; once it
+  merges, all eight spec 0001 tasks are done.
 
-## Next (spec 0001, in order)
+## Next
 
-8. Benchmarks compile-checked in CI weekly, or archived as research.
+- Ade's review of PRs 5–8 (merged on green CI + independent
+  review; Ade had not reviewed PRs 1–4), then the release
+  decision for the accumulated Unreleased changes. Nothing is
+  tagged or published until Ade decides.
 
 ## Known gaps / traps
 
@@ -70,8 +78,11 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
   `relation_load/tests.rs` 519) and are excluded by design.
 - `llms-full.txt` is generated: edit guides/`llms.txt`, then
   `just gen-llms`; never hand-edit the generated file.
-- `benches/` (~10,500 lines) sits outside the workspace and is not
-  built in CI; treat its numbers as dated evidence (see BENCHMARKS.md).
+- `benches/` (~10,500 lines) sits outside the workspace; it is
+  compile-checked weekly/on demand (`just check-benches`), never
+  run in CI, and its numbers are dated 2026-12-21 evidence (see
+  BENCHMARKS.md). Machete covers it; deny/audit do not, by design
+  (competitor pins, not product dependencies).
 - Postgres tests skip silently without `RELORA_TEST_DATABASE_URL`
   locally; CI always provides it. A local green run without it proves
   less — say so when reporting.
