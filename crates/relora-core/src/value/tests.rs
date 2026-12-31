@@ -173,8 +173,8 @@ fn mismatched_and_nested_array_elements_are_encode_errors() {
 
 #[test]
 fn debug_is_redacted() {
-    let secret = Value::Text("hunter2-secret".to_owned());
-    let debug = format!("{secret:?}");
+    let value = Value::Text("hunter2".to_owned());
+    let debug = format!("{value:?}");
     assert!(!debug.contains("hunter2"), "{debug}");
     assert!(debug.contains("redacted"), "{debug}");
     assert!(!format!("{:?}", Value::I64(123_456)).contains("123456"));
