@@ -37,16 +37,19 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
 - Spec 0001 PR 3 merged 2026-12-31 as #9 (`0ff30ce`):
   `[workspace.dependencies]` single source of truth, empty
   `Cargo.lock` diff.
+- Spec 0001 PR 4 merged 2026-12-31 as #10 (`ae73d81`): human
+  README rewrite + `llms.txt`/`llms-full.txt` (generated from
+  `docs/guides/`, drift-checked) + slim crate READMEs.
 
 ## In progress
 
-- Spec 0001 PR 4: human README rewrite + `llms.txt`/`llms-full.txt`
-  (generated from `docs/guides/`, drift-checked) + slim crate
-  READMEs. Open for review at time of writing; not merged.
+- Spec 0001 PR 5: split `cursor.rs` (1,056) and `markers.rs`
+  (1,039) into module directories under the 500-line limit,
+  pure move, no API or behaviour change. Open for review at
+  time of writing; not merged.
 
 ## Next (spec 0001, in order)
 
-5. Split `cursor.rs` (1,056) and `markers.rs` (1,039).
 6. Split the remaining thirteen production files over 500 lines, then
    enforce the limit in CI.
 7. Property-based tests (cursor, value, schema diff, markers).
@@ -54,7 +57,7 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
 
 ## Known gaps / traps
 
-- Fifteen production files exceed the 500-line rule (largest above);
+- Thirteen production files exceed the 500-line rule;
   do not add new ones.
 - `llms-full.txt` is generated: edit guides/`llms.txt`, then
   `just gen-llms`; never hand-edit the generated file.
