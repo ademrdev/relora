@@ -318,7 +318,7 @@ async fn run(db: &Database) -> relora::Result<()> {
 }
 ```
 
-## Phase 4: transactions, aggregates, joins, schema check, streaming
+## Transactions, aggregates, joins, schema check, streaming
 
 **Transaction retry and timeout.** `db.transaction_retry(retry, f)`
 (and `transaction_with_retry(options, retry, f)` to also set
@@ -528,13 +528,14 @@ off before `BEGIN`, `foreign_key_check` after each migration);
 transaction-control statements (`COMMIT`, `BEGIN`, …) inside a
 SQLite migration are rejected before anything executes.
 
-MySQL was evaluated in Phase 5 and deliberately **not**
-implemented yet: it has no `RETURNING` (Active Record and
+MySQL was evaluated and deliberately **not** implemented
+yet: it has no `RETURNING` (Active Record and
 bulk/upsert would need write-then-read redesign), upsert
 conflict targeting is not column-specific, there are no
 partial unique indexes for soft-delete uniqueness, and DDL
 implicitly commits so migrations cannot be transactional.
-See the roadmap.
+See [the decision
+record](https://github.com/ademrdev/relora/blob/main/docs/decisions/0008-mysql-evaluated-and-deferred.md).
 
 ## Benchmarks
 
@@ -583,7 +584,7 @@ Honest list of what is **not** implemented yet:
   above (lengths/precisions, default expressions, check
   constraints, foreign keys, non-unique/composite-unique
   indexes, views).
-- MySQL backend (evaluated in Phase 5, deferred: no
+- MySQL backend (evaluated and deferred: no
   `RETURNING`, non-targeted upsert conflicts, no partial
   unique indexes, non-transactional DDL migrations).
 - SQLite schema-drift checking (`relora check` is
@@ -696,18 +697,13 @@ isolation, and the same recording executor.
   the test schema concurrently with cleanup (see the
   `TestDb::cleanup` docs for the exact guarantee).
 
-## Roadmap
+## Status and roadmap
 
-1. Phase 0 — Scaffold ✅
-2. Phase 1 — Migrations (`relora-migrate` + `relora-cli`) ✅
-3. Phase 2 — Core + Postgres CRUD ✅ (incl. `relora-test`)
-4. Phase 3 — Relations and eager loading ✅ (declarations, lazy
-   accessors, `include` + nested includes; per-relation
-   ordering/limits/filters and counts deferred)
-5. Phase 4 — Transactions polish (retry/timeout), aggregates,
-   joins, schema check, streaming ✅
-6. Phase 5 — SQLite backend + MySQL evaluation ✅ (MySQL
-   deferred, see Backends)
+Relora is early development (see the status note at the top). What is
+implemented, what is deferred (above), and what is planned next are
+tracked in [docs/state/current.md](https://github.com/ademrdev/relora/blob/main/docs/state/current.md);
+decisions and their reasons live in
+[docs/decisions/](https://github.com/ademrdev/relora/blob/main/docs/decisions/).
 
 ## MSRV
 

@@ -7,7 +7,7 @@
 //!   descriptors/markers/accessors.
 //! - `#[derive(TextEnum)]` maps a unit-variant enum to stored text.
 //! - `migrations!` embeds paired migration files at compile time
-//!   (Phase 1; prefer the `relora::migrations!` /
+//!   (prefer the `relora::migrations!` /
 //!   `relora_migrate::migrations!` wrappers).
 //!
 //! Generated code refers to `<crate>::core::...`, defaulting to

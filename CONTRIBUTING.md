@@ -18,21 +18,18 @@ valuable.
 
 ## Development setup
 
-- Rust 1.100.1 (pinned in `rust-toolchain.toml`; rustup installs it
-  automatically). MSRV policy: latest stable.
-- Postgres tests need a real Postgres. Point
-  `RELORA_TEST_DATABASE_URL` at a database whose name has a `test` segment
-  (`test`, `test_*`, or `*_test`; e.g. `relora_test`). Tests that need it skip silently without
-  it; CI always provides it.
-- SQLite tests need no service.
+Setup, test databases and the exact gate commands live in
+[docs/guides/development.md](docs/guides/development.md). Short
+version: Rust is pinned in `rust-toolchain.toml` (MSRV policy: latest
+stable); Postgres tests need `RELORA_TEST_DATABASE_URL` pointing at a
+test-named database and skip silently without it locally (CI always
+provides it); SQLite tests need no service.
 
-```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
-cargo test --workspace --no-default-features
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
-```
+Contributors and AI agents changing Relora should also read
+[AGENTS.md](AGENTS.md) (the short rulebook) and
+[docs/README.md](docs/README.md) (project memory: decisions, state,
+specs). The root README is for humans using Relora; plans and specs
+belong in `docs/`.
 
 ## Code standards
 
@@ -74,4 +71,5 @@ These are enforced in CI and review:
 Maintainers publish all crates together when a release is ready; please
 do not ask for per-crate releases. Versioning follows semver with the
 usual pre-1.0 caveat: breaking changes may land in minor releases and
-are called out in the changelog.
+are called out in the changelog. Process:
+[docs/runbooks/release.md](docs/runbooks/release.md).
