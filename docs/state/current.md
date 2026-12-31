@@ -40,25 +40,31 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
 - Spec 0001 PR 4 merged 2026-12-31 as #10 (`ae73d81`): human
   README rewrite + `llms.txt`/`llms-full.txt` (generated from
   `docs/guides/`, drift-checked) + slim crate READMEs.
+- Spec 0001 PR 5 merged 2026-12-31 as #11 (`81c07a1`): split
+  `cursor.rs` (1,056) and `markers.rs` (1,039) into module
+  directories under the 500-line limit, pure move.
 
 ## In progress
 
-- Spec 0001 PR 5: split `cursor.rs` (1,056) and `markers.rs`
-  (1,039) into module directories under the 500-line limit,
-  pure move, no API or behaviour change. Open for review at
-  time of writing; not merged.
+- Spec 0001 PR 6: split the remaining thirteen production files
+  over 500 lines (pure moves, paths preserved via re-exports) and
+  enforce the limit mechanically in `check-architecture`. Open
+  for review at time of writing; not merged. The oversized list
+  is now empty and the limit is a CI gate, not a convention.
 
 ## Next (spec 0001, in order)
 
-6. Split the remaining thirteen production files over 500 lines, then
-   enforce the limit in CI.
 7. Property-based tests (cursor, value, schema diff, markers).
 8. Benchmarks compile-checked in CI weekly, or archived as research.
 
 ## Known gaps / traps
 
-- Thirteen production files exceed the 500-line rule;
-  do not add new ones.
+- The 500-line rule is enforced by `check-architecture`
+  (production files under `crates/*/src/**`; `tests.rs`/`tests/`
+  and `@generated`-marked files excluded). Largest production
+  file is 494 lines; purely-test files over 500 remain
+  (`database/tests.rs` 793, `schema/tests.rs` 533,
+  `relation_load/tests.rs` 519) and are excluded by design.
 - `llms-full.txt` is generated: edit guides/`llms.txt`, then
   `just gen-llms`; never hand-edit the generated file.
 - `benches/` (~10,500 lines) sits outside the workspace and is not
