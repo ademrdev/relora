@@ -33,8 +33,11 @@ when reporting results. `DATABASE_URL` is never consulted by tests.
 ## Gates
 
 `just check` is the full gate and mirrors CI exactly — every CI job
-runs one of these recipes, so local and CI cannot drift. The
-underlying commands, for when you need one gate in isolation:
+runs one of these recipes, so local and CI cannot drift. The one
+exception is `just check-benches`, the compile-only bench check,
+which runs weekly/on demand rather than on every PR and is not part
+of `just check` (see the CI jobs paragraph below). The underlying
+commands, for when you need one gate in isolation:
 
 ```sh
 just check              # everything below, in one run
@@ -47,11 +50,12 @@ cargo test --workspace --no-default-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 cargo deny --all-features check
 cargo audit
-cargo machete crates
+cargo machete crates benches
 typos
 python3 scripts/check-docs.py
 python3 scripts/check-architecture.py
 cargo test -p relora-migrate --test macro_compile -- --ignored
+just check-benches      # compile-check benches/ (weekly CI; not in just check)
 ```
 
 Notes on the less obvious gates:
@@ -65,8 +69,15 @@ Notes on the less obvious gates:
   RustSec database, but audit also surfaces unmaintained/unsound
   crates and yanked versions with different defaults. Both are cheap;
   keep both.
-- `cargo machete` is scoped to `crates/`: `benches/` sits outside the
-  workspace until spec 0001 PR 8 decides its fate.
+- `cargo machete` covers `crates/` and `benches/` (`cargo machete
+  crates benches`), with one documented ignore: `libsqlite3-sys` in
+  the two Diesel bench manifests is feature-only (it enables
+  `bundled`), so no code names it and machete cannot see the use.
+  `cargo-deny` and `cargo-audit` stay scoped to the shipped
+  workspace (`crates/` and the root `Cargo.lock`): the benches pin
+  competitor libraries as comparison evidence, not product
+  dependencies, so their licences/advisories are not Relora's
+  shipping policy (see BENCHMARKS.md).
 - Dependency versions live once in root `[workspace.dependencies]`;
   member manifests inherit (`workspace = true`) and add only features
   or `optional`. Bump a version there, never in a member manifest.
@@ -83,11 +94,16 @@ Notes on the less obvious gates:
 
 CI jobs: `fmt / clippy / test / doc` (the required branch-protection
 check; name deliberately unchanged), macro compile probe, cargo-deny,
-`audit / machete / typos`, `docs / architecture`, and CodeQL. Actions
-are pinned by commit SHA with version comments, permissions are
-read-only except CodeQL's scoped `security-events: write`, and
-superseded pull-request runs cancel while main/scheduled runs never
-do. PRs must be up to date with `main`.
+`audit / machete / typos`, `docs / architecture`, and CodeQL.
+Separately, `benchmarks.yml` compile-checks `benches/` weekly
+(Wednesday 05:23 UTC) and on `workflow_dispatch` via
+`just check-benches` — compile-only, it never runs the benchmarks,
+and it is not a required check; a red run means fix or retire the
+benches, not block the product. Actions are pinned by commit SHA
+with version comments, permissions are read-only except CodeQL's
+scoped `security-events: write`, and superseded pull-request runs
+cancel while main/scheduled runs never do. PRs must be up to date
+with `main`.
 
 ## Verify
 

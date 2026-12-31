@@ -1236,7 +1236,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "relora"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "relora-core",
  "relora-macros",
@@ -1246,7 +1246,7 @@ dependencies = [
 
 [[package]]
 name = "relora-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures-core",
  "jiff",
@@ -1257,7 +1257,7 @@ dependencies = [
 
 [[package]]
 name = "relora-macros"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1266,7 +1266,7 @@ dependencies = [
 
 [[package]]
 name = "relora-migrate"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "relora-macros",
  "sha2",
@@ -1278,7 +1278,7 @@ dependencies = [
 
 [[package]]
 name = "relora-postgres"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jiff",
  "relora-core",

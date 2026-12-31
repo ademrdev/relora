@@ -104,13 +104,14 @@ just test-no-default    # cargo test --workspace --no-default-features
 just doc                # rustdoc, -D warnings
 just deny               # cargo deny --all-features check
 just audit              # cargo audit (RustSec)
-just machete            # cargo machete crates (unused dependencies)
+just machete            # cargo machete crates benches (unused deps)
 just typos              # spell check
 just check-docs         # frontmatter, links, index, shims, line budgets
 just gen-llms           # regenerate llms-full.txt from guides
 just check-llms         # llms-full.txt drift gate
 just check-architecture # exact dependency allowlist + feature wiring
 just macro-probe        # macro compile probe (ignored by default)
+just check-benches      # compile-check benches/ (weekly CI; not in just check)
 ```
 
 The underlying commands, tool installation and gate rationale live in
@@ -144,6 +145,9 @@ tests need no service. See `docs/guides/development.md`.
   `sqlite` additive), guides. New user-facing API lands here or is
   re-exported here deliberately, not by accident.
 - `benches/` sits outside the workspace; it is evidence, not product.
+  Compile-checked weekly/on demand (`just check-benches`), never run
+  in CI; machete covers it, deny/audit do not, by design (see
+  BENCHMARKS.md).
 
 ## Docs protocol
 

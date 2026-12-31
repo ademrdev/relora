@@ -39,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   conversions, schema-diff convergence and determinism, and
   migration-marker parsing. Tests only; no code, API or
   behaviour changes.
+- Benchmarks are now compile-checked in CI weekly and on demand
+  (`just check-benches`, all nine detached bench crates,
+  `--locked`) so they cannot rot silently; benchmark results in
+  `BENCHMARKS.md` remain the dated 2026-12-21 evidence and were
+  not re-run. No code or API changes.
 
 ## [0.1.1] - 2026-12-21
 

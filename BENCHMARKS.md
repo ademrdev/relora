@@ -2,6 +2,15 @@
 
 Compile-time and runtime comparisons of Relora against SeaORM and
 Diesel (plus raw sqlx as a runtime floor), run on 2026-12-21.
+
+> **Dated results.** Every number on this page is from the
+> 2026-12-21 sessions against Relora 0.1.0-era code (see
+> "Versions and machine"). They have not been re-run since and do
+> not describe the current release. What CI keeps current is only
+> that the benchmark code still compiles: a weekly compile check
+> (see "Reproducing") guards against API/dependency drift, but it
+> produces no timings.
+
 Note the Diesel split: compile time is synchronous Diesel;
 runtime is diesel-async (via tokio-postgres), so runtime numbers
 say nothing about synchronous Diesel's latency.
@@ -571,7 +580,60 @@ approximate, noisy read on the eager-load gap.
 
 Both benchmarks are detached from the Relora workspace (own
 `[workspace]` table, `publish = false`) and never enter any
-published crate.
+published crate. There are nine bench crates: `benches/runtime`
+plus eight compile-time apps (`relora-{10,50}`, `seaorm-{10,50}`,
+`seaorm-classic-{10,50}`, `diesel-{10,50}`), each a plain binary
+crate with its own committed `Cargo.lock`.
+
+### Compile check (CI, weekly)
+
+`.github/workflows/benchmarks.yml` runs `just check-benches`
+every Wednesday at 05:23 UTC and on manual dispatch — not on
+pull requests or pushes, and not as a required check. It runs
+`cargo check --locked --all-targets` against all nine bench
+crates (they have no bench targets, so this is the
+`cargo bench --no-run` equivalent) purely so the code cannot rot
+silently against Relora API or dependency drift while Relora is
+pre-1.0. It never runs the benchmarks: shared-runner timings are
+noise, and the runtime harness needs a real Postgres. No
+database is needed to compile-check: the bench crates use no
+sqlx query macros (no compile-time `DATABASE_URL` or offline
+data; the runtime harness reads `DATABASE_URL` only when run),
+and Diesel's SQLite apps bundle libsqlite3
+(`libsqlite3-sys` with the `bundled` feature), so no system
+SQLite package is required. Run it locally with:
+
+```sh
+just check-benches
+```
+
+Unused-dependency checking does cover the benches:
+`just machete` runs `cargo machete crates benches`, with one
+deliberate ignore — `libsqlite3-sys` in the two Diesel apps
+exists only to enable the `bundled` feature on Diesel's SQLite
+backend, no code names it, and machete cannot see feature-only
+use; the ignore and its reason live in those manifests (and in
+`generate.py`, which regenerates them). The bench crates are
+deliberately outside the cargo-deny and cargo-audit gates,
+which cover the shipped workspace (`crates/` and the root
+`Cargo.lock`): the benches pin competitor libraries (Diesel,
+SeaORM, diesel-async) as comparison evidence, not product
+dependencies, so their licences/advisories are not Relora's
+shipping policy. Their supply-chain risk is bounded instead by
+mostly exact-pinned manifests (a few requirements stay loose, e.g.
+`tokio = "1"` and `serde_json = "1"` in the runtime harness, and
+the `libsqlite3-sys` range in the Diesel apps), committed
+lockfiles, and `--locked` in the compile check, which together
+bound resolution to the recorded versions. If a bench dependency
+ever needs to change, that is a deliberate re-pin plus a re-run
+of the affected benchmark, not a silent update — the recorded
+numbers belong to the pinned versions.
+
+### Running the benchmarks
+
+A fresh run measures the Relora in the current workspace (path
+dependency), not the 0.1.0-era code behind the numbers above;
+update this page's dates and versions when re-running.
 
 Compile time (regenerates the eight apps — including the SeaORM
 classic-format sensitivity variant — then times 3 clean builds

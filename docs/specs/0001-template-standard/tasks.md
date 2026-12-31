@@ -26,9 +26,11 @@ task; rewrite `docs/state/current.md` at each handoff.
       (merged as #11, `81c07a1`)
 - [x] PR 6 — Split remaining thirteen files over 500 lines; enforce
       the limit in CI (merged as #12, `b5483fc`)
-- [ ] PR 7 — Property-based tests (cursor, value, schema diff,
-      markers) (in progress, branch `test/property-tests`)
+- [x] PR 7 — Property-based tests (cursor, value, schema diff,
+      markers) (merged as #13, `d004ae9`)
 - [ ] PR 8 — Benchmarks CI-checked weekly, or archived as research
+      (in progress, branch `ci/benchmarks-checked`; decision:
+      keep and compile-check weekly + on demand, not archive)
 
 ## Decisions pending
 
@@ -44,4 +46,6 @@ task; rewrite `docs/state/current.md` at each handoff.
 - [x] `proptest` dev-dependency approval (PR 7) — approved;
       1.12, `std`-only features, dev-dependency of `relora-core`
       and `relora-migrate` only
-- [ ] Benchmarks keep-and-check vs archive (PR 8)
+- [x] Benchmarks keep-and-check vs archive (PR 8) — decided:
+      keep, compile-checked weekly + on demand while pre-1.0 so
+      they cannot rot silently; results stay dated evidence

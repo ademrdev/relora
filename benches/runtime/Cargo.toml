@@ -13,7 +13,8 @@ publish = false
 # every library in the same binary; see README.md.
 
 [dependencies]
-# Local workspace build of Relora 0.1.0 (path dep, not crates.io).
+# Local workspace build of Relora (path dep, not crates.io); the
+# recorded results in BENCHMARKS.md are from the 0.1.0-era run.
 relora = { path = "../../crates/relora" }
 sea-orm = { version = "=2.0.4", default-features = false, features = ["macros", "runtime-tokio-rustls", "sqlx-postgres"] }
 diesel = { version = "=2.4.1", default-features = false, features = ["postgres_backend"] }
