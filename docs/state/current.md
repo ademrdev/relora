@@ -22,56 +22,40 @@ git; decisions live in `docs/decisions/`; read `docs/README.md` first.
 - MySQL evaluated and deliberately deferred (ADR 0008).
 - Dependabot PRs #4–#6 merged 2026-12-31 (thiserror, tokio, uuid
   lockfile bumps).
-- Spec 0001 PR 1 merged 2026-12-31 as #7 (`a8fb0d6`): `AGENTS.md`,
-  `docs/` with seeded ADRs 0001–0009, de-phased user-facing language.
-- Spec 0001 PR 2 merged 2026-12-31 as #8 (`fae91e9`): `justfile`
-  mirroring CI (`just check`), SHA-pinned actions, read-only
-  permissions, PR concurrency cancellation, audit/machete/typos and
-  `check-docs`/`check-architecture` gates — the two new jobs are also
-  required checks in branch protection.
-- Audit against the rust-sveltekit-starter template standard
-  (2026-12-31): boundaries, documentation enforcement, panic-freedom
-  and tests already meet the standard; organisation does not. The
-  remediation programme is spec 0001.
-- Spec 0001 PR 3 merged 2026-12-31 as #9 (`0ff30ce`):
-  `[workspace.dependencies]` single source of truth, empty
-  `Cargo.lock` diff.
-- Spec 0001 PR 4 merged 2026-12-31 as #10 (`ae73d81`): human
-  README rewrite + `llms.txt`/`llms-full.txt` (generated from
-  `docs/guides/`, drift-checked) + slim crate READMEs.
-- Spec 0001 PR 5 merged 2026-12-31 as #11 (`81c07a1`): split
-  `cursor.rs` (1,056) and `markers.rs` (1,039) into module
-  directories under the 500-line limit, pure move.
-- Spec 0001 PR 6 merged 2026-12-31 as #12 (`b5483fc`): split
-  the remaining thirteen production files over 500 lines (pure
-  moves, paths preserved via re-exports) and enforce the limit
-  mechanically in `check-architecture`. The oversized list is
-  empty and the limit is a CI gate, not a convention.
-- Spec 0001 PR 7 merged 2026-12-31 as #13 (`d004ae9`):
-  property-based tests (cursor, value, schema diff, markers)
-  with `proptest` 1.12 as a dev-only dependency of
-  `relora-core` and `relora-migrate`. No production changes.
-- Spec 0001 PR 8 merged 2026-12-31 as #14 (`7b2a3c2`):
-  benchmarks kept and compile-checked in CI weekly + on demand
-  (`.github/workflows/benchmarks.yml`, `just check-benches`),
-  not archived. **Spec 0001 programme complete: PRs 1–8 all
-  merged.**
-- Follow-up docs PR (2026-12-31, Ade's decisions): README
+- Spec 0001 (template-standard programme, audited 2026-12-31)
+  complete: PRs 1–8 merged 2026-12-31 as #7–#14 (`a8fb0d6`
+  AGENTS.md/docs/ADRs; `fae91e9` justfile + CI hardening, new
+  jobs required in branch protection; `0ff30ce`
+  `[workspace.dependencies]`, empty lockfile diff; `ae73d81`
+  human README + `llms.txt`/`llms-full.txt` + slim crate
+  READMEs; `81c07a1` split cursor/markers; `b5483fc` split
+  remaining oversized files + CI-enforced 500-line limit;
+  `d004ae9` property tests, no bugs found; `7b2a3c2` weekly
+  benchmark compile-check). Detail in spec 0001 tasks.
+- Follow-up docs PR #15 (`5c02375`, Ade's decisions): README
   quickstart DDL framed as demo-only; `llms.txt` links pinned
   to the release tag, enforced by `check-docs`.
+- **Relora 0.1.2 released 2026-12-31** (housekeeping: docs, CI,
+  refactors, tests; no API/behaviour change). Ade reviewed the
+  programme and approved tag + publish. Prepared in #16
+  (`aae7e9a`); publishing automated in #17 (`f7c5e82`):
+  `release.yml` publishes all eight crates via crates.io Trusted
+  Publishing (OIDC, `release` environment) on `v*` tags,
+  idempotently — no long-lived registry token anywhere. Tag
+  `v0.1.2` on `f7c5e82`; workflow run 52964316777 succeeded;
+  all eight crates verified at 0.1.2 on crates.io and the
+  tag's `llms.txt` links resolve.
 
 ## In progress
 
-- Release 0.1.2 prepared (2026-12-31): Ade reviewed the programme,
-  approved the release; changelog cut, `llms.txt` pins at `v0.1.2`.
-- Publishing automated (2026-12-31): Ade approved tag + publish;
-  no local crates.io token, so `release.yml` publishes via
-  Trusted Publishing (OIDC) on `v*` tags, idempotently. Trusted
-  publisher must be configured per crate before tagging.
+- Nothing. docs.rs build for 0.1.2 was still pending at
+  publish time; verify it landed.
 
 ## Next
 
-- Once configured: tag `v0.1.2`, watch publish, verify docs.rs.
+- Ade's call on next functional work. Deferred, recorded:
+  nextest adoption PR; property-coverage notes (3-column
+  cursor ordering, fuller pragma lists).
 
 ## Known gaps / traps
 
